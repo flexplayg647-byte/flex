@@ -1638,11 +1638,16 @@ def parc_demarrer(seed=None, spawn_fn=None):
 
 def parc_liberer():
     PARC.update(actif=False, donnees={}, surf={}, mini=None, vus=set(), wip={})
+    if SANTA["actif"]:                                      # mission Santa's Secret : on libère aussi son décor
+        santa_liberer()
 
 
 def jouer_parc():
     """Boucle du parc (test solo) : déplacement, collisions, zones créées au fil du déplacement, affichage."""
     if not PARC["actif"]:
+        return
+    if SANTA["actif"]:
+        jouer_santa()
         return
     if ARENE["actif"]:
         jouer_arene()
@@ -1707,6 +1712,1373 @@ def jouer_parc():
     bio = _PC_BIOMES[_parc_biome(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))]
     info = rendu_texte(police_petite, f"{bio.upper()}  •  {int(clock.get_fps())} FPS  •  {len(PARC['surf'])} zones  •  {PARC['ms_gen']:.0f} ms", True, BLANC_NEON)
     ecran.blit(info, (LARGEUR // 2 - info.get_width() // 2, HAUTEUR - 36))
+
+
+# ==================== SANTA'S SECRET : mission spéciale de Noël (ÉTAPE 1 : l'environnement seulement) ====================
+# Pas encore de gardes, de drones, de cadeaux ni de victoire : on peut seulement se promener dans le quartier puis dans la propriété.
+# Le décor n'est pas une image : il est dessiné par le code, par morceaux de 512 px créés au fur et à mesure (comme le Parc),
+# donc il reste net, léger, et la caméra suit le joueur.
+SANTA_TEST_LOCAL = True            # True : sur PC (version Pygame, pas la version web) la mission est jouable tout de suite, pour tester sans rien publier.
+SANTA_ADMIN_EMAIL = "flexplayg647@gmail.com"      # sur le web, la mission est jouable en avance seulement avec ce compte Google (les autres voient le message du 25 décembre)
+SANTA_VITESSE = 1.15               # vitesse du joueur dans la mission (1.0 = comme le Parc ; la carte est grande, donc un peu plus vif)
+SANTA_OUVERTURE = 1798153200     # 25 décembre 2026, 00h00 heure de Paris (= 24 décembre 23h00 UTC)
+SANTA = {"actif": False, "zone": "quartier", "x": 0.0, "y": 0.0, "face": 1, "surf": {}, "neige": [], "toast_t": -99.0, "cd": 0.0}
+SA_CH = 512                        # taille d'un morceau de décor (px)
+SA_T = 64                          # taille d'une case (px)
+_SA_ZONES = {}
+_SA_POLICES = {}
+# couches de dessin (du dessous au dessus)
+_L_SOL, _L_SOL2, _L_SURF, _L_MARQ, _L_OMBRE, _L_OBJ, _L_HAUT, _L_LUM, _L_TXT = range(9)
+# palette de nuit
+_SA_NEIGE, _SA_NEIGE_CL, _SA_NEIGE_OM = (112, 132, 182), (134, 154, 204), (92, 110, 160)
+_SA_OMBRE = (14, 18, 38)
+_SA_ROUTE, _SA_TROTT = (30, 34, 54), (78, 86, 120)
+_SA_OR, _SA_MUR, _SA_MUR_H = (222, 170, 70), (52, 30, 20), (98, 62, 38)
+_SA_AMPOULES = [(255, 70, 80), (255, 214, 90), (90, 230, 130), (100, 170, 255)]
+_SA_FACADES = [((78, 54, 62), (150, 166, 206)), ((52, 70, 92), (146, 164, 208)), ((84, 70, 48), (152, 168, 208)),
+               ((56, 84, 70), (148, 166, 206)), ((86, 52, 84), (150, 164, 210))]
+
+
+_SA_ADMIN = {"t": -99.0, "v": False}
+
+
+def _santa_est_admin():
+    """Vrai si le compte Google connecté (version web) est celui de FlexPlay. Résultat gardé 2 s pour ne pas interroger la page à chaque image."""
+    if not IS_WEB:
+        return False
+    maintenant = _time.time()
+    if maintenant - _SA_ADMIN["t"] > 2.0:
+        _SA_ADMIN["t"] = maintenant
+        try:
+            _SA_ADMIN["v"] = bool(_pfs.window.flexAuth.estAdmin())
+        except Exception:
+            _SA_ADMIN["v"] = False
+    return _SA_ADMIN["v"]
+
+
+def santa_ouverte_au_public():
+    return heure_serveur_s() >= SANTA_OUVERTURE
+
+
+def santa_disponible():
+    """Ouverte pour tout le monde à partir du 25 décembre ; avant, seulement pour toi (compte admin sur le web, ou version Pygame locale)."""
+    return santa_ouverte_au_public() or _santa_est_admin() or (SANTA_TEST_LOCAL and not IS_WEB)
+
+
+# ---------- le décor est une liste de petites formes, rangées par morceau de 512 px ----------
+def _sa_zone(nom, cols, rows, fond):
+    w, h = cols * SA_T, rows * SA_T
+    return {"nom": nom, "cols": cols, "rows": rows, "w": w, "h": h, "fond": fond,
+            "nc": (w + SA_CH - 1) // SA_CH, "nr": (h + SA_CH - 1) // SA_CH,
+            "bucket": {}, "rects": [], "circs": [], "hash": {}, "spawn": (200.0, 200.0), "sorties": [], "grille": None}
+
+
+def _sa_add(z, couche, bb, op):
+    x0, y0, x1, y1 = bb
+    for a in range(max(0, int(x0 // SA_CH)), min(z["nc"] - 1, int(x1 // SA_CH)) + 1):
+        for b in range(max(0, int(y0 // SA_CH)), min(z["nr"] - 1, int(y1 // SA_CH)) + 1):
+            z["bucket"].setdefault((a, b), []).append((couche, op))
+
+
+def _sa_r(z, c, col, x, y, w, h, rad=0):
+    _sa_add(z, c, (x, y, x + w, y + h), ("r", col, x, y, w, h, rad))
+
+
+def _sa_e(z, c, col, x, y, w, h):
+    _sa_add(z, c, (x, y, x + w, y + h), ("e", col, x, y, w, h))
+
+
+def _sa_c(z, c, col, cx, cy, r, ep=0):
+    _sa_add(z, c, (cx - r, cy - r, cx + r, cy + r), ("c", col, cx, cy, r, ep))
+
+
+def _sa_p(z, c, col, pts):
+    _sa_add(z, c, (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)), ("p", col, pts))
+
+
+def _sa_l(z, c, col, x0, y0, x1, y1, ep=2):
+    _sa_add(z, c, (min(x0, x1) - ep, min(y0, y1) - ep, max(x0, x1) + ep, max(y0, y1) + ep), ("l", col, x0, y0, x1, y1, ep))
+
+
+_SA_RAYONS = (50, 80, 120, 170, 230, 300)
+
+
+def _sa_g(z, col, cx, cy, rad):
+    rad = min(_SA_RAYONS, key=lambda v: abs(v - rad))                       # tailles et couleurs regroupées : peu de surfaces de lumière différentes
+    col = tuple(min(255, (int(v) // 24) * 24) for v in col)
+    _sa_add(z, _L_LUM, (cx - rad, cy - rad, cx + rad, cy + rad), ("g", col, cx, cy, rad))
+
+
+def _sa_t(z, col, cx, cy, txt, taille):
+    _sa_add(z, _L_TXT, (cx - 400, cy - 40, cx + 400, cy + 40), ("t", col, cx, cy, txt, taille))
+
+
+def _sa_solide_r(z, x, y, w, h):
+    z["rects"].append((x, y, x + w, y + h))
+
+
+def _sa_solide_c(z, x, y, r):
+    z["circs"].append((x, y, r))
+
+
+_SA_LUEURS = {}
+_SA_LUEURS_G = {}
+
+
+def _sa_lueur(couleur, rayon):
+    """Tache de lumière douce (fondu radial en plus de pas que celle du Parc, pour éviter les anneaux visibles).
+    Les grandes lueurs sont dessinées en demi-taille puis agrandies en douceur ; le résultat est gardé (16 au maximum)."""
+    cle = (couleur, rayon)
+    g = _SA_LUEURS_G.get(cle) if rayon > 160 else _SA_LUEURS.get(cle)
+    if g is None:
+        r = rayon // 2 if rayon > 160 else rayon
+        g = pygame.Surface((r * 2, r * 2))
+        g.fill((0, 0, 0))
+        n = min(34, max(12, r // 4))
+        for i in range(n):
+            k = (((i + 1) / n) ** 2.4) * 0.8
+            pygame.draw.circle(g, (int(couleur[0] * k), int(couleur[1] * k), int(couleur[2] * k)), (r, r), max(1, int(r * (1.0 - i / n))))
+        if rayon > 160:
+            g = pygame.transform.smoothscale(g, (rayon * 2, rayon * 2))
+            if len(_SA_LUEURS_G) >= 16:
+                _SA_LUEURS_G.pop(next(iter(_SA_LUEURS_G)))
+            _SA_LUEURS_G[cle] = g
+        else:
+            _SA_LUEURS[cle] = g
+    return g
+
+
+def _sa_trace(s, ox, oy, op):
+    k = op[0]
+    if k == "r":
+        _, col, x, y, w, h, rad = op
+        rc = (int(x - ox), int(y - oy), max(1, int(w)), max(1, int(h)))
+        if rad:
+            pygame.draw.rect(s, col, rc, 0, border_radius=int(rad))
+        else:
+            pygame.draw.rect(s, col, rc)
+    elif k == "e":
+        _, col, x, y, w, h = op
+        pygame.draw.ellipse(s, col, (int(x - ox), int(y - oy), max(2, int(w)), max(2, int(h))))
+    elif k == "c":
+        _, col, cx, cy, r, ep = op
+        pygame.draw.circle(s, col, (int(cx - ox), int(cy - oy)), max(1, int(r)), int(ep))
+    elif k == "p":
+        pygame.draw.polygon(s, op[1], [(int(px - ox), int(py - oy)) for px, py in op[2]])
+    elif k == "l":
+        _, col, x0, y0, x1, y1, ep = op
+        pygame.draw.line(s, col, (int(x0 - ox), int(y0 - oy)), (int(x1 - ox), int(y1 - oy)), max(1, int(ep)))
+    elif k == "g":
+        _, col, cx, cy, rad = op
+        s.blit(_sa_lueur(col, rad), (int(cx - ox) - rad, int(cy - oy) - rad), special_flags=pygame.BLEND_RGB_ADD)
+    elif k == "t":
+        _, col, cx, cy, txt, taille = op
+        f = _SA_POLICES.get(taille)
+        if f is None:
+            f = _SA_POLICES[taille] = pygame.font.SysFont(None, taille)
+        img = f.render(txt, True, col)
+        s.blit(img, (int(cx - ox) - img.get_width() // 2, int(cy - oy) - img.get_height() // 2))
+
+
+def _sa_bake(z, cx, cy):
+    s = pygame.Surface((SA_CH, SA_CH))
+    s.fill(z["fond"])
+    ox, oy = cx * SA_CH, cy * SA_CH
+    for _c, op in sorted(z["bucket"].get((cx, cy), []), key=lambda t: t[0]):
+        _sa_trace(s, ox, oy, op)
+    return s.convert()
+
+
+def _sa_gerer(z, cam_x, cam_y, complet=False):
+    """Fabrique les morceaux de décor visibles (1 par image au maximum, tous d'un coup sous l'écran de chargement) et libère les lointains."""
+    c0x, c1x = max(0, int((cam_x - 300) // SA_CH)), min(z["nc"] - 1, int((cam_x + LARGEUR + 300) // SA_CH))     # 300 px d'avance : le décor est prêt avant d'apparaître
+    c0y, c1y = max(0, int((cam_y - 300) // SA_CH)), min(z["nr"] - 1, int((cam_y + HAUTEUR + 300) // SA_CH))
+    manque = [(a, b) for a in range(c0x, c1x + 1) for b in range(c0y, c1y + 1) if (a, b) not in SANTA["surf"]]
+    if manque:
+        px, py = SANTA["x"] / SA_CH, SANTA["y"] / SA_CH
+        manque.sort(key=lambda c: (c[0] + 0.5 - px) ** 2 + (c[1] + 0.5 - py) ** 2)
+        for cle in (manque if complet else manque[:1]):
+            SANTA["surf"][cle] = _sa_bake(z, cle[0], cle[1])
+    for cle in [c for c in SANTA["surf"] if c[0] < c0x - 1 or c[0] > c1x + 1 or c[1] < c0y - 1 or c[1] > c1y + 1]:
+        del SANTA["surf"][cle]
+
+
+# ---------- collisions : grille de recherche (cases de 256 px) ----------
+def _sa_indexer(z):
+    h, G = {}, 256
+    for (x0, y0, x1, y1) in z["rects"]:
+        for a in range(int((x0 - 30) // G), int((x1 + 30) // G) + 1):
+            for b in range(int((y0 - 30) // G), int((y1 + 30) // G) + 1):
+                h.setdefault((a, b), []).append((0, x0, y0, x1, y1))
+    for (x, y, r) in z["circs"]:
+        for a in range(int((x - r - 30) // G), int((x + r + 30) // G) + 1):
+            for b in range(int((y - r - 30) // G), int((y + r + 30) // G) + 1):
+                h.setdefault((a, b), []).append((1, x, y, r, 0))
+    z["hash"] = h
+
+
+def _sa_bloque(z, x, y, r=18):
+    if x < 40 or y < 40 or x > z["w"] - 40 or y > z["h"] - 40:
+        return True
+    for k, a, b, c, d in z["hash"].get((int(x // 256), int(y // 256)), ()):
+        if k == 0:
+            if a - r < x < c + r and b - r < y < d + r:
+                return True
+        else:
+            s = c + r
+            if (x - a) ** 2 + (y - b) ** 2 < s * s:
+                return True
+    return False
+
+
+def _sa_dehors(z, x, y):
+    """Vrai si le joueur est dehors (la neige tombe) ; dans la maison, il n'y a pas de neige."""
+    g = z["grille"]
+    if g is None:
+        return True
+    c, r = int(x // SA_T), int(y // SA_T)
+    if 0 <= r < z["rows"] and 0 <= c < z["cols"]:
+        return g[r][c] == 0
+    return True
+
+
+# ---------- éléments de décor réutilisables ----------
+def _sa_sapin(z, x, y, s=1.0, deco=True, solide=True, rng=None):
+    r = 34 * s
+    g = z["grille"]
+    dedans = g is not None and 0 <= int(y // SA_T) < z["rows"] and 0 <= int(x // SA_T) < z["cols"] and g[int(y // SA_T)][int(x // SA_T)] != 0
+    _sa_e(z, _L_OMBRE, _SA_OMBRE if dedans else (78, 92, 138), x - r * 0.95, y + r * 0.2, r * 1.9, r * 0.8)
+    for base, larg, col in ((0.5, 0.98, (18, 78, 46)), (0.0, 0.8, (26, 98, 56)), (-0.5, 0.6, (36, 118, 66))):
+        by = y + r * base
+        ay = by - r * 0.95
+        _sa_p(z, _L_HAUT, col, [(x, ay), (x - r * larg, by), (x + r * larg, by)])
+        _sa_p(z, _L_HAUT, (176, 192, 232), [(x, ay), (x - r * larg * 0.42, ay + (by - ay) * 0.4), (x + r * larg * 0.42, ay + (by - ay) * 0.4)])
+    if deco and rng is not None:
+        for i in range(5):
+            ox, oy = rng.uniform(-0.45, 0.45) * r, rng.uniform(-0.55, 0.4) * r
+            col = _SA_AMPOULES[i % 4]
+            _sa_c(z, _L_HAUT, col, x + ox, y + oy, max(2, 3 * s))
+        _sa_g(z, (120, 80, 50), x, y - r * 0.2, int(r * 1.8))
+    if solide:
+        _sa_solide_c(z, x, y + r * 0.45, r * 0.42)
+
+
+def _sa_lampe(z, x, y, col=(255, 196, 110), rayon=170):
+    _sa_c(z, _L_HAUT, (58, 54, 70), x, y, 6)
+    _sa_c(z, _L_HAUT, (255, 222, 150), x, y - 10, 7)
+    _sa_g(z, col, x, y - 4, rayon)
+    _sa_solide_c(z, x, y, 9)
+
+
+def _sa_guirlande(z, x0, y0, x1, y1, pas=22, flechir=6, lum=3):
+    n = max(2, int(math.hypot(x1 - x0, y1 - y0) // pas))
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + flechir * 4 * t * (1 - t)))
+    for i in range(n):
+        _sa_l(z, _L_HAUT, (30, 22, 18), pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2)
+    for i, (px, py) in enumerate(pts):
+        _sa_c(z, _L_HAUT, _SA_AMPOULES[i % 4], px, py, 4)
+        if i % lum == 0:
+            _sa_g(z, tuple(int(v * 0.55) for v in _SA_AMPOULES[i % 4]), px, py, 26)
+
+
+def _sa_cadeau(z, x, y, w, h, col, solide=False):
+    _sa_r(z, _L_OBJ, col, x, y, w, h)
+    _sa_r(z, _L_OBJ, (20, 16, 24), x, y + h - 3, w, 3)
+    rub = (255, 214, 90) if col != (214, 166, 40) else (200, 40, 50)
+    _sa_r(z, _L_OBJ, rub, x + w / 2 - 3, y, 6, h)
+    _sa_r(z, _L_OBJ, rub, x, y + h / 2 - 3, w, 6)
+    _sa_c(z, _L_OBJ, rub, x + w / 2 - 6, y - 2, 5)
+    _sa_c(z, _L_OBJ, rub, x + w / 2 + 6, y - 2, 5)
+    if solide:
+        _sa_solide_r(z, x, y, w, h)
+
+
+_SA_CADEAUX = [(200, 40, 50), (30, 120, 70), (40, 90, 180), (214, 166, 40), (150, 60, 160), (225, 225, 232)]
+
+
+def _sa_tas_cadeaux(z, rng, cx, cy, n, etale=70, solide=True):
+    for i in range(n):
+        w = rng.randint(30, 46)
+        h = rng.randint(26, 40)
+        gx = cx + rng.uniform(-etale, etale)
+        gy = cy + rng.uniform(-etale * 0.6, etale * 0.6)
+        _sa_cadeau(z, gx - w / 2, gy - h / 2, w, h, rng.choice(_SA_CADEAUX))
+    if solide:
+        _sa_solide_r(z, cx - etale * 0.45, cy - etale * 0.3, etale * 0.9, etale * 0.6)      # seul le cœur du tas est un obstacle
+
+
+def _sa_grand_sapin(z, x, y, s, rng):
+    """Grand sapin décoré (hall de la maison, place du quartier), avec des cadeaux au pied."""
+    r = 120 * s
+    _sa_e(z, _L_OMBRE, _SA_OMBRE, x - r * 1.0, y + r * 0.45, r * 2.0, r * 0.7)
+    for base, larg, col in ((0.75, 1.0, (18, 78, 46)), (0.1, 0.8, (26, 98, 56)), (-0.5, 0.6, (36, 118, 66))):
+        by = y + r * base
+        ay = by - r * 1.1
+        _sa_p(z, _L_HAUT, col, [(x, ay), (x - r * larg, by), (x + r * larg, by)])
+        _sa_l(z, _L_HAUT, (120, 190, 130), x, ay, x - r * larg, by, 3)
+        _sa_p(z, _L_HAUT, (176, 192, 232), [(x, ay), (x - r * larg * 0.3, ay + (by - ay) * 0.3), (x + r * larg * 0.3, ay + (by - ay) * 0.3)])
+    for k in range(4):
+        yb = y - r * 0.9 + k * r * 0.5
+        _sa_l(z, _L_HAUT, (255, 214, 100), x - r * (0.2 + 0.2 * k), yb, x, yb + 24 * s, 4)
+        _sa_l(z, _L_HAUT, (255, 214, 100), x, yb + 24 * s, x + r * (0.2 + 0.2 * k), yb, 4)
+    for i in range(34):
+        oy = rng.uniform(-r * 1.0, r * 0.7)
+        demi = max(8, (oy + r * 1.1) * 0.5)
+        _sa_c(z, _L_HAUT, rng.choice(_SA_AMPOULES + [(240, 240, 250)]), x + rng.uniform(-demi, demi) * 0.9, y + oy, 5 * s)
+    _sa_p(z, _L_HAUT, (255, 214, 90), [(x + 16 * math.sin(math.radians(i * 72 + (36 if i % 2 else 0))) * (1 if i % 2 == 0 else 0.45),
+                                       y - r * 1.2 - 16 * math.cos(math.radians(i * 72 + (36 if i % 2 else 0))) * (1 if i % 2 == 0 else 0.45)) for i in range(10)])
+    _sa_g(z, (255, 214, 120), x, y - r * 1.2, 90)
+    _sa_g(z, (170, 110, 60), x, y, int(r * 2.3))
+    _sa_tas_cadeaux(z, rng, x, y + r * 0.62, 9, etale=r * 0.85, solide=False)
+    _sa_solide_c(z, x, y + r * 0.45, r * 0.75)
+
+
+def _sa_batiment(z, rng, c0, r0, c1, r1, st=0, enseigne=None, neon=None, lumiere=True):
+    T = SA_T
+    x, y, w, h = c0 * T, r0 * T, (c1 - c0) * T, (r1 - r0) * T
+    corps, neige = _SA_FACADES[st % len(_SA_FACADES)]
+    fh = max(120, int(h * 0.4))
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 14, y + 16, w, h)
+    _sa_r(z, _L_OBJ, tuple(int(v * 0.8) for v in corps), x, y, w, h - fh + 6)
+    _sa_r(z, _L_OBJ, neige, x + 8, y + 8, w - 16, h - fh - 6, 16)
+    _sa_r(z, _L_OBJ, (118, 136, 184), x + 8, y + h - fh - 14, w - 16, 10)
+    for i in range(int(w // 90)):
+        _sa_r(z, _L_OBJ, (150, 168, 212), x + 30 + i * 90, y + 22, 40, h - fh - 40, 10)
+    _sa_r(z, _L_OBJ, corps, x, y + h - fh, w, fh)
+    _sa_r(z, _L_OBJ, (28, 22, 30), x, y + h - 8, w, 8)
+    _sa_r(z, _L_OBJ, _SA_OR, x, y + h - fh, w, 5)
+    rangs = 1 if fh < 170 else 2
+    n = max(2, int((w - 20) // 56))
+    pas = (w - 20) / n
+    for rg in range(rangs):
+        wy = y + h - fh + 18 + rg * 58
+        for i in range(n):
+            wx = x + 10 + pas * (i + 0.5) - 14
+            if (rg == 1 and i == n // 2):
+                continue
+            allume = lumiere and rng.random() < 0.65
+            _sa_r(z, _L_OBJ, (255, 198, 96) if allume else (24, 32, 60), wx, wy, 28, 36)
+            _sa_r(z, _L_OBJ, (20, 14, 20), wx + 13, wy, 2, 36)
+            if allume:
+                _sa_g(z, (150, 100, 40), wx + 14, wy + 18, 70)
+    px = x + w / 2 - 22
+    _sa_r(z, _L_OBJ, (100, 34, 38), px, y + h - 66, 44, 58, 6)
+    _sa_c(z, _L_OBJ, (30, 110, 56), px + 22, y + h - 40, 11, 3)
+    _sa_c(z, _L_OBJ, (220, 40, 50), px + 22, y + h - 30, 4)
+    _sa_guirlande(z, x + 6, y + h - fh - 4, x + w - 6, y + h - fh - 4, 24, 8, 4)
+    if enseigne:
+        _sa_r(z, _L_TXT, (150, 24, 36), x + w / 2 - 160, y + h - fh - 52, 320, 40, 8)
+        _sa_t(z, (255, 240, 220), x + w / 2, y + h - fh - 32, enseigne, 30)
+    if neon:
+        _sa_t(z, neon[0], x + w / 2, y + (h - fh) * 0.40, neon[1], 90)
+        _sa_t(z, neon[2], x + w / 2, y + (h - fh) * 0.40 + 70, neon[3], 52)
+        _sa_g(z, neon[0], x + w / 2, y + (h - fh) * 0.45, 240)
+        _sa_g(z, neon[2], x + w / 2, y + (h - fh) * 0.45 + 40, 170)
+    _sa_solide_r(z, x, y, w, h)
+
+
+
+def _sa_libre(x, y, interdits, marge=44):
+    for (a, b, c, d) in interdits:
+        if a - marge < x < c + marge and b - marge < y < d + marge:
+            return False
+    return True
+
+
+def _sa_semer_sapins(z, rng, zone, n, interdits, echelle=(0.9, 1.35)):
+    x0, y0, x1, y1 = zone
+    for _ in range(n * 6):
+        if n <= 0:
+            break
+        x, y = rng.uniform(x0, x1), rng.uniform(y0, y1)
+        if _sa_libre(x, y, interdits):
+            _sa_sapin(z, x, y, rng.uniform(*echelle), rng.random() < 0.5, True, rng)
+            interdits.append((x - 30, y - 30, x + 30, y + 30))
+            n -= 1
+
+
+def _sa_bonhomme(z, x, y):
+    _sa_e(z, _L_OMBRE, _SA_OMBRE, x - 24, y + 8, 48, 18)
+    _sa_c(z, _L_HAUT, (200, 212, 240), x, y, 19)
+    _sa_c(z, _L_HAUT, (214, 224, 248), x, y - 24, 14)
+    _sa_c(z, _L_HAUT, (20, 20, 30), x - 5, y - 27, 2)
+    _sa_c(z, _L_HAUT, (20, 20, 30), x + 5, y - 27, 2)
+    _sa_p(z, _L_HAUT, (240, 120, 30), [(x, y - 23), (x + 14, y - 21), (x, y - 19)])
+    _sa_r(z, _L_HAUT, (200, 36, 50), x - 14, y - 15, 28, 6, 3)
+    _sa_solide_c(z, x, y - 4, 20)
+
+
+def _sa_etal(z, x, y, w, h):
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 8, y + 10, w, h)
+    _sa_r(z, _L_OBJ, (96, 56, 40), x, y + h * 0.45, w, h * 0.55)
+    for i in range(int(w // 18)):
+        _sa_r(z, _L_HAUT, (200, 40, 50) if i % 2 == 0 else (236, 236, 240), x + i * 18, y, 18, h * 0.5)
+    _sa_r(z, _L_HAUT, (150, 166, 206), x - 4, y - 6, w + 8, 8, 4)
+    for i in range(3):
+        _sa_c(z, _L_HAUT, _SA_AMPOULES[i], x + w * (0.2 + 0.3 * i), y + h * 0.62, 5)
+    _sa_g(z, (200, 130, 60), x + w / 2, y + h * 0.6, 110)
+    _sa_solide_r(z, x, y, w, h)
+
+
+def _sa_build_quartier():
+    z = _sa_zone("quartier", 84, 28, _SA_NEIGE)
+    T = SA_T
+    W, H = z["w"], z["h"]
+    rng = random.Random(2026)
+    for _ in range(300):
+        w = rng.uniform(70, 240)
+        _sa_e(z, _L_SOL, rng.choice((_SA_NEIGE_CL, _SA_NEIGE_OM)), rng.uniform(0, W), rng.uniform(0, H), w, w * rng.uniform(0.25, 0.5))
+    # trottoirs puis routes
+    _sa_r(z, _L_SOL2, _SA_TROTT, 0, 11 * T, 66.3 * T, 6 * T)
+    _sa_r(z, _L_SOL2, _SA_TROTT, 13 * T, 0, 6 * T, H)
+    _sa_r(z, _L_SOL2, _SA_TROTT, 37 * T, 0, 6 * T, H)
+    _sa_r(z, _L_SURF, _SA_ROUTE, 0, 12 * T, 66.3 * T, 4 * T)
+    _sa_r(z, _L_SURF, _SA_ROUTE, 14 * T, 0, 4 * T, H)
+    _sa_r(z, _L_SURF, _SA_ROUTE, 38 * T, 0, 4 * T, H)
+    # marquages : ligne centrale pointillée + chevrons jaunes qui montrent le chemin
+    for i in range(0, 65 * T, 110):
+        _sa_r(z, _L_MARQ, (210, 180, 80), i, 14 * T - 3, 60, 6)
+    for j in range(0, H, 110):
+        _sa_r(z, _L_MARQ, (210, 180, 80), 16 * T - 3, j, 6, 60)
+        _sa_r(z, _L_MARQ, (210, 180, 80), 40 * T - 3, j, 6, 60)
+    for cx in (5, 9, 21, 25, 29, 33, 45, 49, 53, 57, 61):
+        x, y = cx * T, 13 * T
+        for dx in (0, 16):
+            _sa_l(z, _L_MARQ, (250, 184, 40), x + dx - 8, y - 14, x + dx + 8, y, 7)
+            _sa_l(z, _L_MARQ, (250, 184, 40), x + dx + 8, y, x + dx - 8, y + 14, 7)
+        _sa_g(z, (120, 80, 10), x + 8, y, 46)
+    # passages piétons au croisement
+    for k in range(7):
+        _sa_r(z, _L_MARQ, (190, 196, 214), 14 * T + k * 36 + 6, 11 * T + 8, 20, 50)
+        _sa_r(z, _L_MARQ, (190, 196, 214), 38 * T + k * 36 + 6, 11 * T + 8, 20, 50)
+    # ----- bâtiments (nord et sud de l'avenue) -----
+    interdits = [(0, 11 * T, 66 * T, 17 * T), (13 * T, 0, 19 * T, H), (37 * T, 0, 43 * T, H)]
+    lots = [(2, 3, 10, 10, 1, None, ("FLEX", "CYBERPUNK")), (19, 3, 25, 10, 0, "CAFÉ DU PÔLE", None), (26, 5, 31, 10, 2, "CADEAUX", None),
+            (32, 2, 36, 10, 3, None, None), (56, 3, 63, 10, 4, "BOUTIQUE", None),
+            (2, 18, 8, 25, 2, "PÂTISSERIE", None), (9, 19, 12, 25, 0, None, None),
+            (44, 18, 48, 25, 1, None, None), (49, 18, 54, 25, 3, "LIBRAIRIE", None), (55, 18, 62, 25, 4, None, None)]
+    for (c0, r0, c1, r1, st, ens, neo) in lots:
+        if neo:
+            _sa_batiment(z, rng, c0, r0, c1, r1, 4, None, ((255, 0, 180), neo[0], (0, 235, 255), neo[1]))
+        else:
+            _sa_batiment(z, rng, c0, r0, c1, r1, st, ens)
+        interdits.append((c0 * T, r0 * T, c1 * T, r1 * T))
+    # ----- patinoire -----
+    _sa_r(z, _L_SOL2, (150, 100, 66), 43 * T + 10, 1 * T + 10, 12 * T - 20, 8 * T - 20, 14)
+    _sa_r(z, _L_SURF, (84, 140, 188), 43 * T + 26, 1 * T + 26, 12 * T - 52, 8 * T - 52, 10)
+    for i in range(9):
+        _sa_l(z, _L_MARQ, (170, 210, 236), 44 * T + i * 70, 2 * T + 20 + (i % 3) * 90, 44 * T + i * 70 + 90, 2 * T + 60 + (i % 3) * 90, 3)
+    _sa_g(z, (30, 70, 110), 49 * T, 5 * T, 330)
+    interdits.append((43 * T, 1 * T, 55 * T, 9 * T))
+    # ----- place du marché (sud, entre les deux rues) -----
+    _sa_r(z, _L_SOL2, (64, 72, 108), 19 * T, 17 * T, 18 * T, 11 * T, 20)
+    _sa_c(z, _L_SURF, (82, 92, 134), 28 * T, 22.5 * T, 4.3 * T)
+    _sa_c(z, _L_SURF, (64, 72, 108), 28 * T, 22.5 * T, 3.6 * T)
+    _sa_grand_sapin(z, 28 * T, 22.2 * T, 1.1, rng)
+    for (ex, ey) in ((20.4, 18.2), (20.4, 22.2), (34.0, 18.2), (34.0, 22.2)):
+        _sa_etal(z, ex * T, ey * T, 2.2 * T, 1.5 * T)
+    _sa_bonhomme(z, 23.5 * T, 26.2 * T)
+    _sa_bonhomme(z, 32.5 * T, 26.2 * T)
+    interdits.append((19 * T, 17 * T, 37 * T, 28 * T))
+    # lampadaires le long de l'avenue et des rues
+    for cx in range(2, 64, 6):
+        _sa_lampe(z, cx * T, 11.5 * T)
+        _sa_lampe(z, (cx + 3) * T, 16.5 * T)
+    for rj in (3, 8, 20, 25):
+        _sa_lampe(z, 13.5 * T, rj * T)
+        _sa_lampe(z, 18.5 * T, rj * T)
+        _sa_lampe(z, 37.5 * T, rj * T)
+        _sa_lampe(z, 42.5 * T, rj * T)
+    # ----- départ -----
+    z["spawn"] = (3.5 * T, 13.5 * T)
+    _sa_c(z, _L_MARQ, (30, 180, 90), 3.5 * T, 13.5 * T, 26, 4)
+    _sa_c(z, _L_MARQ, (30, 180, 90), 3.5 * T, 13.5 * T, 14, 0)
+    _sa_r(z, _L_TXT, (20, 120, 60), 3.5 * T - 150, 12.0 * T - 20, 300, 38, 10)
+    _sa_t(z, (255, 255, 255), 3.5 * T, 12.0 * T - 1, "Point de départ de la mission", 26)
+    # ----- la propriété du Père Noël (est du quartier) : clôture, portail, manoir au loin -----
+    fx = 64 * T
+    for (a, b) in ((0, 11.4 * T), (16.6 * T, H)):
+        _sa_r(z, _L_OBJ, (96, 66, 44), fx - 6, a, 12, b - a)
+        for k in range(int((b - a) // 24)):
+            _sa_r(z, _L_OBJ, (130, 92, 60), fx - 10, a + k * 24 + 4, 20, 8)
+        _sa_solide_r(z, fx - 8, a, 16, b - a)
+    _sa_guirlande(z, fx, 0, fx, 11.4 * T, 30, 0, 3)
+    _sa_guirlande(z, fx, 16.6 * T, fx, H, 30, 0, 3)
+    for py in (11.5 * T, 16.5 * T):
+        _sa_r(z, _L_OMBRE, _SA_OMBRE, fx - 20, py - 10, 52, 52)
+        _sa_r(z, _L_HAUT, (104, 94, 112), fx - 24, py - 28, 48, 56, 6)
+        _sa_r(z, _L_HAUT, (150, 138, 160), fx - 24, py - 28, 48, 10, 4)
+        _sa_r(z, _L_HAUT, (200, 40, 50), fx - 12, py - 6, 24, 20, 4)
+        _sa_c(z, _L_HAUT, (255, 226, 150), fx, py - 38, 9)
+        _sa_g(z, (200, 150, 80), fx, py - 38, 110)
+    _sa_r(z, _L_TXT, (140, 22, 34), fx - 230, 9.5 * T - 8, 460, 70, 12)
+    _sa_t(z, (255, 240, 220), fx, 9.5 * T + 8, "ENTRÉE DE LA PROPRIÉTÉ", 32)
+    _sa_t(z, (255, 214, 110), fx, 9.5 * T + 40, "DU PÈRE NOËL", 32)
+    _sa_c(z, _L_HAUT, (30, 110, 56), fx, 11.0 * T, 18, 4)
+    _sa_c(z, _L_HAUT, (220, 40, 50), fx, 11.0 * T + 14, 6)
+    # la propriété derrière le portail (on ne va pas plus loin ici : le portail mène à la maison)
+    _sa_batiment(z, rng, 69, 1, 82, 10, 1, None, None)
+    _sa_solide_r(z, 66.3 * T, 0, W - 66.3 * T, H)
+    z["sorties"].append({"rect": (65.2 * T, 12.2 * T, 66.2 * T, 15.8 * T), "vers": "maison", "arrivee": "depart"})
+    z["spawn_retour"] = (63.0 * T, 13.8 * T)
+    _sa_semer_sapins(z, rng, (0, 0, 64 * T, H), 70, interdits + [(64 * T, 0, W, H)])
+    _sa_semer_sapins(z, rng, (66.5 * T, 0, W, H), 70, [(68.6 * T, 0, 82.4 * T, 10.6 * T), (64 * T, 12 * T, 70 * T, 16 * T)], (1.1, 1.6))
+    return z
+
+
+# ---------- la maison du Père Noël ----------
+_SA_SOLS = {"bois": ((112, 76, 48), "bois"), "bois_f": ((84, 56, 36), "bois"), "paille": ((128, 104, 60), "bois"),
+            "bleu": ((38, 58, 100), "carreau"), "clair": ((108, 106, 100), "carreau"), "vert": ((26, 66, 48), "carreau"),
+            "tech": ((24, 32, 58), "carreau"), "pierre": ((78, 74, 90), "pierre"), "seuil": ((92, 62, 40), "bois")}
+
+
+def _sa_sol_case(z, c, r, nom):
+    base, genre = _SA_SOLS[nom]
+    T = SA_T
+    x, y = c * T, r * T
+    v = ((c * 7 + r * 13) % 5 - 2) * 3
+    col = tuple(max(0, min(255, k + v)) for k in base)
+    ombre = tuple(int(k * 0.7) for k in col)
+    _sa_r(z, _L_SOL2, col, x, y, T, T)
+    if genre == "bois":
+        _sa_r(z, _L_SOL2, ombre, x, y + 21, T, 2)
+        _sa_r(z, _L_SOL2, ombre, x, y + 42, T, 2)
+        _sa_r(z, _L_SOL2, ombre, x + (20 if (r + c) % 2 else 44), y + 21 * ((c + r) % 3), 2, 21)
+    elif genre == "carreau":
+        _sa_r(z, _L_SOL2, ombre, x, y, T, 2)
+        _sa_r(z, _L_SOL2, ombre, x, y, 2, T)
+    else:
+        _sa_r(z, _L_SOL2, ombre, x, y, T, 2)
+        _sa_r(z, _L_SOL2, ombre, x, y, 2, T)
+        _sa_r(z, _L_SOL2, ombre, x + 28, y + 28, 8, 8)
+
+
+def _sa_mur_case(z, g, c, r):
+    T = SA_T
+    x, y = c * T, r * T
+
+    def vide(cc, rr):
+        return not (0 <= rr < z["rows"] and 0 <= cc < z["cols"] and g[rr][cc] == 2)
+    _sa_r(z, _L_OBJ, _SA_MUR, x, y, T, T)
+    if vide(c, r - 1):
+        _sa_r(z, _L_OBJ, _SA_MUR_H, x, y, T, 10)
+    if vide(c - 1, r):
+        _sa_r(z, _L_OBJ, _SA_MUR_H, x, y, 6, T)
+    if vide(c + 1, r):
+        _sa_r(z, _L_OBJ, _SA_MUR_H, x + T - 6, y, 6, T)
+    if vide(c, r + 1):
+        _sa_r(z, _L_OBJ, _SA_OR, x, y + T - 9, T, 5)
+        _sa_r(z, _L_OBJ, (20, 12, 8), x, y + T - 4, T, 4)
+        if r + 1 < z["rows"] and g[r + 1][c] != 0:
+            _sa_r(z, _L_OMBRE, (8, 6, 12), x, y + T, T, 16)
+
+
+def _sa_tapis(z, c0, r0, c1, r1, col, bord=_SA_OR):
+    T = SA_T
+    _sa_r(z, _L_SURF, bord, c0 * T, r0 * T, (c1 - c0) * T, (r1 - r0) * T, 10)
+    _sa_r(z, _L_SURF, col, c0 * T + 6, r0 * T + 6, (c1 - c0) * T - 12, (r1 - r0) * T - 12, 8)
+    _sa_r(z, _L_SURF, tuple(min(255, int(k * 1.25)) for k in col), c0 * T + 16, r0 * T + 16, (c1 - c0) * T - 32, (r1 - r0) * T - 32, 6)
+
+
+def _sa_table(z, c, r, w, h, nappe=None, assiettes=0):
+    T = SA_T
+    x, y, ww, hh = c * T, r * T, w * T, h * T
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 8, y + 10, ww, hh, 12)
+    _sa_r(z, _L_OBJ, (136, 92, 58), x, y, ww, hh, 12)
+    _sa_r(z, _L_OBJ, nappe or (104, 68, 40), x + 6, y + 6, ww - 12, hh - 12, 8)
+    for i in range(assiettes):
+        px = x + ww * (i + 0.5) / assiettes
+        _sa_c(z, _L_OBJ, (236, 236, 242), px, y + hh * 0.3, 11)
+        _sa_c(z, _L_OBJ, (236, 236, 242), px, y + hh * 0.72, 11)
+    _sa_solide_r(z, x, y, ww, hh)
+
+
+def _sa_chaises(z, c, r, w, h):
+    T = SA_T
+    for i in range(int(w * 2)):
+        px = c * T + 18 + i * 32
+        _sa_r(z, _L_OBJ, (80, 52, 32), px, r * T - 30, 26, 24, 6)
+        _sa_r(z, _L_OBJ, (80, 52, 32), px, (r + h) * T + 6, 26, 24, 6)
+
+
+def _sa_canape(z, c, r, w, h, col=(150, 30, 40)):
+    T = SA_T
+    x, y, ww, hh = c * T, r * T, w * T, h * T
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 6, y + 8, ww, hh, 14)
+    _sa_r(z, _L_OBJ, tuple(int(k * 0.7) for k in col), x, y, ww, hh, 14)
+    _sa_r(z, _L_OBJ, col, x + 6, y + 6, ww - 12, hh - 12, 12)
+    n = max(1, int(ww // 70))
+    for i in range(n):
+        _sa_r(z, _L_OBJ, tuple(min(255, int(k * 1.3)) for k in col), x + 12 + i * (ww - 24) / n, y + hh * 0.3, (ww - 24) / n - 6, hh * 0.55, 10)
+    _sa_solide_r(z, x, y, ww, hh)
+
+
+def _sa_etagere(z, rng, x, y, w):
+    _sa_r(z, _L_OBJ, (74, 46, 28), x, y, w, 44)
+    _sa_r(z, _L_OBJ, (34, 20, 14), x + 4, y + 4, w - 8, 36)
+    bx = x + 6
+    while bx < x + w - 14:
+        bw = rng.randint(7, 12)
+        bh = rng.randint(22, 34)
+        _sa_r(z, _L_OBJ, rng.choice([(180, 50, 50), (50, 110, 170), (210, 170, 60), (70, 140, 90), (140, 70, 160)]), bx, y + 38 - bh, bw, bh)
+        bx += bw + 2
+    _sa_solide_r(z, x, y, w, 44)
+
+
+def _sa_fontaine(z, x, y, r):
+    _sa_e(z, _L_OMBRE, _SA_OMBRE, x - r, y - r * 0.6, r * 2 + 12, r * 1.6)
+    _sa_c(z, _L_OBJ, (96, 90, 108), x, y, r)
+    _sa_c(z, _L_OBJ, (160, 154, 172), x, y, r, 5)
+    _sa_c(z, _L_OBJ, (30, 104, 186), x, y, r * 0.8)
+    _sa_c(z, _L_OBJ, (80, 160, 230), x, y, r * 0.5, 3)
+    _sa_c(z, _L_HAUT, (190, 230, 255), x, y, r * 0.16)
+    _sa_g(z, (30, 120, 190), x, y, int(r * 2.6))
+    _sa_solide_c(z, x, y, r)
+
+
+def _sa_lit_pere_noel(z, x, y):
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 10, y + 12, 256, 192, 16)
+    _sa_r(z, _L_OBJ, (92, 58, 34), x, y, 256, 192, 16)
+    _sa_r(z, _L_OBJ, (240, 236, 230), x + 10, y + 10, 236, 172, 12)
+    for px in (x + 24, x + 140):
+        _sa_r(z, _L_OBJ, (255, 255, 255), px, y + 22, 92, 50, 14)
+        _sa_r(z, _L_OBJ, (200, 202, 214), px, y + 66, 92, 6, 3)
+    _sa_r(z, _L_OBJ, (190, 35, 45), x + 10, y + 92, 236, 90, 10)
+    _sa_r(z, _L_OBJ, (250, 250, 250), x + 10, y + 84, 236, 16, 8)
+    _sa_r(z, _L_OBJ, _SA_OR, x + 10, y + 160, 236, 6)
+    for k in range(6):
+        _sa_p(z, _L_OBJ, (150, 22, 34), [(x + 30 + k * 36, y + 120), (x + 48 + k * 36, y + 104), (x + 66 + k * 36, y + 120), (x + 48 + k * 36, y + 136)])
+    hx, hy = x + 128, y + 62
+    _sa_c(z, _L_OBJ, (242, 200, 165), hx, hy, 26)
+    _sa_e(z, _L_OBJ, (200, 35, 45), hx - 30, hy - 40, 60, 36)
+    _sa_c(z, _L_OBJ, (255, 255, 255), hx + 32, hy - 36, 10)
+    _sa_r(z, _L_OBJ, (250, 250, 250), hx - 28, hy - 8, 56, 12, 6)
+    _sa_e(z, _L_OBJ, (255, 255, 255), hx - 32, hy + 8, 64, 48)
+    _sa_l(z, _L_OBJ, (70, 46, 36), hx - 12, hy - 2, hx - 4, hy - 2, 3)
+    _sa_l(z, _L_OBJ, (70, 46, 36), hx + 4, hy - 2, hx + 12, hy - 2, 3)
+    _sa_solide_r(z, x, y, 256, 192)
+    _sa_t(z, (190, 215, 255), x + 226, y - 4, "z", 44)
+    _sa_t(z, (190, 215, 255), x + 252, y - 34, "Z", 58)
+    _sa_t(z, (190, 215, 255), x + 286, y - 74, "Z", 78)
+    _sa_g(z, (120, 150, 255), x + 150, y + 30, 150)
+
+
+def _sa_traineau(z, x, y):
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 10, y + 14, 256, 120, 40)
+    _sa_l(z, _L_OBJ, (190, 192, 204), x - 10, y + 128, x + 260, y + 128, 7)
+    _sa_l(z, _L_OBJ, (190, 192, 204), x - 10, y + 128, x - 24, y + 100, 6)
+    _sa_r(z, _L_OBJ, (190, 35, 45), x, y, 250, 112, 44)
+    _sa_r(z, _L_OBJ, (140, 22, 34), x + 22, y + 20, 206, 70, 30)
+    _sa_r(z, _L_OBJ, _SA_OR, x, y, 250, 9, 4)
+    _sa_r(z, _L_OBJ, _SA_OR, x + 4, y + 100, 242, 8, 4)
+    for k in range(4):
+        _sa_c(z, _L_OBJ, _SA_AMPOULES[k], x + 40 + k * 56, y + 56, 8)
+    _sa_g(z, (200, 120, 60), x + 125, y + 56, 190)
+    _sa_solide_r(z, x, y, 250, 130)
+
+
+def _sa_renne(z, x, y):
+    _sa_e(z, _L_OMBRE, _SA_OMBRE, x - 40, y + 14, 80, 30)
+    _sa_e(z, _L_OBJ, (120, 76, 46), x - 40, y - 22, 80, 46)
+    _sa_c(z, _L_OBJ, (136, 88, 54), x + 46, y - 14, 17)
+    _sa_c(z, _L_OBJ, (230, 40, 50), x + 62, y - 12, 6)
+    for dx in (-12, 12):
+        _sa_l(z, _L_OBJ, (200, 176, 130), x + 44 + dx, y - 28, x + 38 + dx * 2, y - 56, 4)
+        _sa_l(z, _L_OBJ, (200, 176, 130), x + 38 + dx * 2, y - 56, x + 28 + dx * 2, y - 66, 3)
+    _sa_solide_c(z, x, y, 36)
+
+
+def _sa_ecran(z, x, y, w, h, col=(0, 235, 255)):
+    _sa_r(z, _L_OBJ, (20, 24, 40), x, y, w, h, 4)
+    _sa_r(z, _L_OBJ, tuple(int(k * 0.5) for k in col), x + 4, y + 4, w - 8, h - 8, 3)
+    for i in range(3):
+        _sa_r(z, _L_OBJ, col, x + 8, y + 9 + i * 8, (w - 16) * (0.4 + 0.2 * i), 3)
+    _sa_g(z, tuple(int(k * 0.45) for k in col), x + w / 2, y + h, 90)
+
+
+# ---------- la maison du Père Noël (grande propriété : jardin gardé + manoir de 31 pièces) ----------
+_SA_CB = [18, 30, 42, 50, 62, 70, 82, 94]          # colonnes des murs
+_SA_RB = [7, 15, 21, 25, 31, 38]                   # rangées des murs
+# (nom, colonne gauche, colonne droite, rangée haut, rangée bas, sol, thème)
+_SA_PIECES = [
+    ("Atelier des lutins", 0, 1, 0, 1, "bois_f", "atelier"), ("Salle des jouets", 1, 2, 0, 1, "bois", "jouets"),
+    ("Bibliothèque", 2, 3, 0, 1, "bois_f", "biblio"), ("Salon d'hiver", 3, 4, 0, 1, "bois", "salon"),
+    ("Garde-robe", 4, 5, 0, 1, "bois", "garderobe"), ("Chambre du Père Noël", 5, 6, 0, 1, "bois", "suite"),
+    ("Salle des cadeaux", 6, 7, 0, 1, "bois_f", "coffre"),
+    ("Laboratoire", 0, 1, 1, 2, "bleu", "labo"), ("Salle à manger", 1, 2, 1, 2, "bois", "manger"),
+    ("Salon de la cheminée", 2, 3, 1, 2, "bois_f", "cheminee"), ("Grande galerie", 3, 4, 1, 2, "bois", "galerie"),
+    ("Chambre d'amis", 4, 5, 1, 2, "bois", "chambre"), ("Antichambre", 5, 6, 1, 2, "bois", "antichambre"),
+    ("Salle de sécurité", 6, 7, 1, 2, "tech", "securite"),
+    ("Couloir ouest", 0, 2, 2, 3, "bois_f", "couloir"), ("Grand couloir", 2, 5, 2, 3, "bois_f", "couloir"), ("Couloir est", 5, 7, 2, 3, "bois_f", "couloir"),
+    ("Cuisine", 0, 1, 3, 4, "clair", "cuisine"), ("Cellier", 1, 2, 3, 4, "bois_f", "cellier"), ("Petit salon", 2, 3, 3, 4, "bois", "repos"),
+    ("Grand hall", 3, 4, 3, 4, "bois", "hall"), ("Salle de jeux", 4, 5, 3, 4, "vert", "jeux"), ("Gymnase", 5, 6, 3, 4, "clair", "gym"),
+    ("Salle technique", 6, 7, 3, 4, "tech", "tech"),
+    ("Chambre bleue", 0, 1, 4, 5, "bleu", "chambre"), ("Bureau", 1, 2, 4, 5, "bois_f", "bureau"), ("Vestiaire", 2, 3, 4, 5, "pierre", "vestiaire"),
+    ("Vestibule d'entrée", 3, 4, 4, 5, "pierre", "vestibule"), ("Salle des trophées", 4, 5, 4, 5, "pierre", "trophees"),
+    ("Serre intérieure", 5, 6, 4, 5, "vert", "serre"), ("Salle de repos", 6, 7, 4, 5, "bois", "repos")]
+# portes verticales (mur n°, bande, décalage) et horizontales (mur n°, colonne, décalage) : on peut contourner, se perdre, mais tout est relié
+_SA_PORTES_V = [(1, 0, 2), (2, 0, 4), (3, 0, 2), (4, 0, 4), (5, 0, 2), (6, 0, 3),
+                (1, 1, 1), (2, 1, 2), (3, 1, 1), (4, 1, 2), (5, 1, 1), (6, 1, 2),
+                (2, 2, 0), (5, 2, 1),
+                (1, 3, 1), (2, 3, 2), (3, 3, 1), (4, 3, 2), (5, 3, 1), (6, 3, 2),
+                (1, 4, 2), (2, 4, 1), (3, 4, 2), (4, 4, 2), (5, 4, 1), (6, 4, 3)]
+_SA_PORTES_H = [(1, 0, 4), (1, 1, 5), (1, 2, 2), (1, 3, 4), (1, 5, 4), (1, 6, 5),
+                (2, 0, 3), (2, 1, 6), (2, 2, 2), (2, 3, 4), (2, 4, 2), (2, 5, 4), (2, 6, 6),
+                (3, 0, 6), (3, 1, 3), (3, 2, 3), (3, 3, 2), (3, 4, 3), (3, 5, 5), (3, 6, 2),
+                (4, 0, 2), (4, 1, 7), (4, 2, 2), (4, 3, 2), (4, 3, 6), (4, 4, 3), (4, 5, 4), (4, 6, 6)]
+
+
+def _sa_haie(z, c, r, w, h):
+    T = SA_T
+    x, y, ww, hh = c * T, r * T, w * T, h * T
+    _sa_r(z, _L_OMBRE, (60, 74, 112), x + 6, y + 12, ww, hh, 18)
+    _sa_r(z, _L_OBJ, (20, 70, 44), x, y, ww, hh, 18)
+    _sa_r(z, _L_OBJ, (34, 100, 60), x + 4, y + 2, ww - 8, hh * 0.5, 14)
+    _sa_r(z, _L_OBJ, (170, 186, 228), x + 8, y + 2, ww - 16, 10, 5)
+    for i in range(int(max(ww, hh) // 70)):
+        px, py = (x + 40 + i * 70, y + hh / 2) if ww >= hh else (x + ww / 2, y + 40 + i * 70)
+        _sa_c(z, _L_OBJ, _SA_AMPOULES[i % 4], px, py, 4)
+    _sa_solide_r(z, x, y, ww, hh)
+
+
+def _sa_tour(z, x, y):
+    _sa_r(z, _L_OMBRE, (60, 74, 112), x - 38, y - 24, 90, 90, 12)
+    _sa_r(z, _L_OBJ, (96, 90, 108), x - 40, y - 40, 80, 80, 10)
+    _sa_r(z, _L_OBJ, (130, 124, 144), x - 40, y - 40, 80, 14, 6)
+    _sa_p(z, _L_HAUT, (140, 34, 46), [(x, y - 92), (x - 52, y - 26), (x + 52, y - 26)])
+    _sa_p(z, _L_HAUT, (178, 192, 232), [(x, y - 92), (x - 22, y - 62), (x + 22, y - 62)])
+    _sa_r(z, _L_OBJ, (255, 214, 140), x - 9, y - 12, 18, 24, 4)
+    _sa_g(z, (255, 214, 150), x, y - 10, 230)
+    _sa_solide_r(z, x - 40, y - 40, 80, 80)
+
+
+def _sa_cabane(z, c, r, w, h):
+    T = SA_T
+    x, y, ww, hh = c * T, r * T, w * T, h * T
+    _sa_r(z, _L_OMBRE, (60, 74, 112), x + 8, y + 12, ww, hh, 8)
+    _sa_r(z, _L_OBJ, (96, 66, 44), x, y, ww, hh, 8)
+    _sa_r(z, _L_OBJ, (178, 192, 232), x - 6, y - 8, ww + 12, hh * 0.5, 10)
+    _sa_r(z, _L_OBJ, (255, 198, 96), x + 14, y + hh * 0.62, 26, 24)
+    _sa_r(z, _L_OBJ, (100, 34, 38), x + ww - 46, y + hh * 0.55, 30, hh * 0.45, 4)
+    _sa_g(z, (255, 190, 100), x + 27, y + hh * 0.7, 120)
+    _sa_solide_r(z, x, y, ww, hh)
+
+
+def _sa_statue(z, x, y):
+    _sa_e(z, _L_OMBRE, (60, 74, 112), x - 22, y + 4, 44, 16)
+    _sa_r(z, _L_OBJ, (120, 114, 132), x - 18, y - 6, 36, 26, 4)
+    _sa_c(z, _L_OBJ, (170, 166, 182), x, y - 22, 14)
+    _sa_r(z, _L_OBJ, (150, 146, 162), x - 10, y - 12, 20, 12, 3)
+    _sa_solide_c(z, x, y, 22)
+
+
+def _sa_build_maison():
+    z = _sa_zone("maison", 112, 68, _SA_NEIGE)
+    T = SA_T
+    W, H = z["w"], z["h"]
+    rng = random.Random(1225)
+    cols, rows = z["cols"], z["rows"]
+    for _ in range(420):
+        w = rng.uniform(70, 260)
+        _sa_e(z, _L_SOL, rng.choice((_SA_NEIGE_CL, _SA_NEIGE_OM)), rng.uniform(0, W), rng.uniform(0, H), w, w * rng.uniform(0.25, 0.5))
+    # ----- plan de la maison : 0 = dehors, 1 = sol, 2 = mur -----
+    g = [[0] * cols for _ in range(rows)]
+    sols = [[None] * cols for _ in range(rows)]
+    pieces = []
+    for (nom, i0, i1, j0, j1, sol, theme) in _SA_PIECES:
+        c0, c1, r0, r1 = _SA_CB[i0], _SA_CB[i1] + 1, _SA_RB[j0], _SA_RB[j1] + 1
+        pieces.append((nom, c0, r0, c1, r1, sol, theme))
+        for r in range(r0, r1):
+            for c in range(c0, c1):
+                if g[r][c] == 0:
+                    g[r][c] = 2
+    for (nom, c0, r0, c1, r1, sol, theme) in pieces:
+        for r in range(r0 + 1, r1 - 1):
+            for c in range(c0 + 1, c1 - 1):
+                g[r][c] = 1
+                sols[r][c] = sol
+    portes = [(_SA_CB[b], _SA_RB[j] + 1 + k, 1, 2) for (b, j, k) in _SA_PORTES_V]
+    portes += [(_SA_CB[i] + 1 + k, _SA_RB[m], 2, 1) for (m, i, k) in _SA_PORTES_H]
+    portes.append((_SA_CB[3] + 4, _SA_RB[5], 4, 1))                     # la grande porte d'entrée
+    for (c0, r0, w, h) in portes:
+        for r in range(r0, r0 + h):
+            for c in range(c0, c0 + w):
+                g[r][c] = 1
+                sols[r][c] = "seuil"
+    z["grille"] = g
+    z["pieces"] = [(p[0], p[1], p[2], p[3], p[4]) for p in pieces]
+    for r in range(rows):
+        for c in range(cols):
+            if g[r][c] == 1:
+                _sa_sol_case(z, c, r, sols[r][c])
+    for r in range(rows):
+        for c in range(cols):
+            if g[r][c] == 2:
+                _sa_mur_case(z, g, c, r)
+        c = 0
+        while c < cols:
+            if g[r][c] == 2:
+                c2 = c
+                while c2 < cols and g[r][c2] == 2:
+                    c2 += 1
+                _sa_solide_r(z, c * T, r * T, (c2 - c) * T, T)
+                c = c2
+            else:
+                c += 1
+    # ----- le grand jardin gardé -----
+    gx0, gx1, gy0, gy1 = 3 * T, 109 * T, 2 * T, 64 * T
+    _sa_r(z, _L_SOL2, (84, 78, 96), 54 * T, 39 * T, 4 * T, 25 * T)
+    _sa_r(z, _L_SURF, (140, 32, 46), 55 * T, 39 * T, 2 * T, 25 * T)
+    _sa_r(z, _L_SURF, _SA_OR, 55 * T, 39 * T, 5, 25 * T)
+    _sa_r(z, _L_SURF, _SA_OR, 57 * T - 5, 39 * T, 5, 25 * T)
+    _sa_c(z, _L_SOL2, (84, 78, 96), 56 * T, 52 * T, 9 * T)
+    _sa_c(z, _L_SOL2, (70, 66, 86), 56 * T, 52 * T, 8.2 * T)
+    _sa_fontaine(z, 56 * T, 52 * T, 2.6 * T)
+    for (sx, sy) in ((49, 47), (63, 47), (49, 57), (63, 57)):
+        _sa_statue(z, sx * T, sy * T)
+    for ly in (41, 45, 49, 58, 61):
+        _sa_lampe(z, 53.3 * T, ly * T)
+        _sa_lampe(z, 58.7 * T, ly * T)
+    for (px, py) in ((53 * T, 38.4 * T), (59 * T, 38.4 * T)):                 # lanternes du perron
+        _sa_r(z, _L_OMBRE, _SA_OMBRE, px - 14, py - 8, 36, 46)
+        _sa_r(z, _L_HAUT, (104, 94, 112), px - 14, py - 26, 28, 50, 5)
+        _sa_c(z, _L_HAUT, (255, 226, 150), px, py - 32, 8)
+        _sa_g(z, (255, 190, 100), px, py - 32, 170)
+    haies = [(8, 42, 14, 1), (26, 42, 12, 1), (74, 42, 12, 1), (90, 42, 14, 1), (8, 50, 10, 1), (94, 50, 10, 1), (22, 56, 16, 1), (74, 56, 16, 1),
+             (22, 44, 1, 6), (90, 44, 1, 6), (40, 47, 1, 6), (72, 47, 1, 6), (30, 40, 8, 1), (74, 40, 8, 1), (12, 58, 8, 1), (92, 58, 8, 1)]
+    for (c, r, w, h) in haies:
+        _sa_haie(z, c, r, w, h)
+    tours = [(51, 61), (61, 61), (14, 60), (98, 60), (10, 46), (102, 46), (30, 47), (82, 47), (46, 41), (66, 41)]
+    for (c, r) in tours:
+        _sa_tour(z, c * T, r * T)
+    for (c, r, w, h) in ((34, 51, 3, 3), (75, 51, 3, 3), (12, 53, 3, 3), (97, 53, 3, 3)):
+        _sa_cabane(z, c, r, w, h)
+    for (bc0, br0, bc1, br1, st, ens) in ((5, 11, 15, 19, 3, "SERRE"), (5, 24, 15, 32, 2, "GARAGE"), (97, 11, 107, 19, 1, "ÉCURIES"), (97, 24, 107, 32, 4, "ATELIER")):
+        _sa_batiment(z, rng, bc0, br0, bc1, br1, st, ens)
+    for (sx, sy) in ((48, 60), (64, 60), (40, 40), (72, 40), (12, 38), (100, 38), (28, 61), (84, 61)):
+        _sa_bonhomme(z, sx * T, sy * T)
+    # ----- la très grande clôture -----
+    for (a, b, yy) in ((gx0, gx1, gy0), (gx0, 54 * T, gy1), (58 * T, gx1, gy1)):
+        _sa_r(z, _L_OBJ, (96, 66, 44), a, yy - 6, b - a, 12)
+        for k in range(int((b - a) // 32)):
+            _sa_r(z, _L_OBJ, (130, 92, 60), a + k * 32 + 8, yy - 20, 12, 30)
+        _sa_solide_r(z, a, yy - 8, b - a, 16)
+    for xx in (gx0, gx1):
+        _sa_r(z, _L_OBJ, (96, 66, 44), xx - 6, gy0, 12, gy1 - gy0)
+        for k in range(int((gy1 - gy0) // 32)):
+            _sa_r(z, _L_OBJ, (130, 92, 60), xx - 12, gy0 + k * 32 + 8, 24, 12)
+        _sa_solide_r(z, xx - 8, gy0, 16, gy1 - gy0)
+    for sx in range(int(gx0), int(gx1) - 300, 320):
+        _sa_guirlande(z, sx, gy0 - 14, sx + 320, gy0 - 14, 24, 10, 6)
+    for sx in range(int(gx0), int(54 * T) - 300, 320):
+        _sa_guirlande(z, sx, gy1 - 14, sx + 320, gy1 - 14, 24, 10, 6)
+    for sx in range(int(58 * T), int(gx1) - 300, 320):
+        _sa_guirlande(z, sx, gy1 - 14, sx + 320, gy1 - 14, 24, 10, 6)
+    for (px, py) in ((gx0, gy0), (gx1, gy0), (gx0, gy1), (gx1, gy1), (54 * T, gy1), (58 * T, gy1)):
+        _sa_r(z, _L_OMBRE, _SA_OMBRE, px - 18, py - 8, 52, 52)
+        _sa_r(z, _L_HAUT, (104, 94, 112), px - 22, py - 38, 44, 58, 6)
+        _sa_r(z, _L_HAUT, (150, 138, 160), px - 22, py - 38, 44, 10, 4)
+        _sa_c(z, _L_HAUT, (255, 226, 150), px, py - 48, 9)
+        _sa_g(z, (255, 190, 100), px, py - 48, 170)
+    _sa_c(z, _L_HAUT, (30, 110, 56), 56 * T, gy1 - 40, 22, 4)
+    _sa_c(z, _L_HAUT, (220, 40, 50), 56 * T, gy1 - 22, 7)
+    # ----- arbres du jardin et de la forêt autour -----
+    inter = [(18 * T, 7 * T, 95 * T, 39 * T), (53 * T, 39 * T, 59 * T, H), (46 * T, 43 * T, 66 * T, 61 * T), (4 * T, 9 * T, 17 * T, 34 * T), (96 * T, 9 * T, 108 * T, 34 * T)]
+    for (c, r, w, h) in haies:
+        inter.append((c * T, r * T, (c + w) * T, (r + h) * T))
+    for (c, r) in tours:
+        inter.append((c * T - 50, r * T - 100, c * T + 50, r * T + 50))
+    for (c, r, w, h) in ((34, 51, 3, 3), (75, 51, 3, 3), (12, 53, 3, 3), (97, 53, 3, 3)):
+        inter.append((c * T, r * T, (c + w) * T, (r + h) * T))
+    for (sx, sy) in ((48, 60), (64, 60), (40, 40), (72, 40), (12, 38), (100, 38), (28, 61), (84, 61)):
+        inter.append((sx * T - 30, sy * T - 40, sx * T + 30, sy * T + 20))
+    _sa_semer_sapins(z, rng, (4 * T, 3 * T, 108 * T, 7 * T), 26, inter)
+    _sa_semer_sapins(z, rng, (4 * T, 7 * T, 18 * T, 62 * T), 40, inter)
+    _sa_semer_sapins(z, rng, (95 * T, 7 * T, 108 * T, 62 * T), 40, inter)
+    _sa_semer_sapins(z, rng, (18 * T, 39 * T, 95 * T, 63 * T), 70, inter)
+    ext = [(0, 1.7 * T, 110 * T, 66 * T), (53 * T, 63 * T, 59 * T, H)]
+    _sa_semer_sapins(z, rng, (0, 0, W, 1.2 * T), 30, ext, (1.0, 1.5))
+    _sa_semer_sapins(z, rng, (0, 0, 2.2 * T, H), 40, ext, (1.0, 1.5))
+    _sa_semer_sapins(z, rng, (109.8 * T, 0, W, H), 40, ext, (1.0, 1.5))
+    _sa_semer_sapins(z, rng, (0, 65 * T, 53 * T, H), 18, ext, (1.0, 1.5))
+    _sa_semer_sapins(z, rng, (59 * T, 65 * T, W, H), 18, ext, (1.0, 1.5))
+    # ----- les pièces (meubles) : jamais dans le passage des portes -----
+    mask = set()                                                            # une case libre autour de chaque porte : le passage est toujours assuré
+    for (c0, r0, w, h) in portes:
+        for dc in range(-1, w + 1):
+            for dr in range(-1, h + 1):
+                mask.add((c0 + dc, r0 + dr))
+    for (nom, c0, r0, c1, r1, sol, theme) in pieces:
+        _sa_decor_piece(z, rng, mask, theme, c0 + 1, r0 + 1, c1 - 1, r1 - 1)
+    z["spawn"] = (56 * T, 62.2 * T)
+    z["sorties"].append({"rect": (54 * T, 64.0 * T, 58 * T, 65.6 * T), "vers": "quartier", "arrivee": "retour"})
+    return z
+
+
+# ---------- décoration des pièces, par thème (les meubles évitent toujours les portes) ----------
+def _sa_lit(z, x, y, col):
+    _sa_r(z, _L_OMBRE, _SA_OMBRE, x + 8, y + 10, 154, 192, 12)
+    _sa_r(z, _L_OBJ, (92, 58, 34), x, y, 154, 192, 12)
+    _sa_r(z, _L_OBJ, (236, 232, 226), x + 8, y + 8, 138, 176, 8)
+    _sa_r(z, _L_OBJ, (255, 255, 255), x + 18, y + 16, 118, 40, 10)
+    _sa_r(z, _L_OBJ, col, x + 8, y + 70, 138, 114, 8)
+    _sa_r(z, _L_OBJ, _SA_OR, x + 8, y + 170, 138, 5)
+    _sa_solide_r(z, x, y, 154, 192)
+
+
+def _sa_decor_piece(z, rng, mask, theme, ix0, iy0, ix1, iy1):
+    T = SA_T
+    w, h = ix1 - ix0, iy1 - iy0
+    cx, cy = (ix0 + ix1) / 2.0, (iy0 + iy1) / 2.0
+    ROUGE, VERT, BLEU = (128, 26, 38), (26, 84, 56), (40, 70, 140)
+
+    def ok(c0, r0, c1, r1):
+        for c in range(int(c0), int(math.ceil(c1))):
+            for r in range(int(r0), int(math.ceil(r1))):
+                if (c, r) in mask:
+                    return False
+        return True
+
+    def etageres(larg=2):
+        for c in range(int(ix0), int(ix1) - larg + 1, larg):
+            if ok(c, iy0, c + larg, iy0 + 1):
+                _sa_etagere(z, rng, c * T + 4, iy0 * T + 4, larg * T - 8)
+
+    def rangee(couleur, haut=70, larg=2, ligne=True):
+        for c in range(int(ix0), int(ix1) - larg + 1, larg):
+            if ok(c, iy0, c + larg, iy0 + 1):
+                _sa_r(z, _L_OBJ, couleur, c * T + 6, iy0 * T + 4, larg * T - 12, haut, 6)
+                if ligne:
+                    _sa_r(z, _L_OBJ, _SA_OR, c * T + larg * T / 2 - 2, iy0 * T + 4, 3, haut)
+                _sa_solide_r(z, c * T + 6, iy0 * T + 4, larg * T - 12, haut)
+
+    def ecrans(n, col=(0, 235, 255)):
+        for i in range(n):
+            c = ix0 + 0.6 + i * 2.2
+            if c + 1.4 < ix1 and ok(c, iy0, c + 1.4, iy0 + 1):
+                _sa_ecran(z, c * T, iy0 * T + 6, 78, 50, col if i % 3 != 1 else (255, 40, 200))
+                _sa_solide_r(z, c * T, iy0 * T + 6, 78, 50)
+
+    def sapins_coins(s=0.7):
+        for (x, y) in ((ix0 + 0.7, iy1 - 0.7), (ix1 - 0.7, iy1 - 0.7)):
+            if ok(x - 0.6, y - 0.6, x + 0.6, y + 0.6):
+                _sa_sapin(z, x * T, y * T, s, True, True, rng)
+
+    def lampes_coins():
+        for (x, y) in ((ix0 + 0.5, iy0 + 0.6), (ix1 - 0.5, iy0 + 0.6), (ix0 + 0.5, iy1 - 0.5), (ix1 - 0.5, iy1 - 0.5)):
+            if ok(x - 0.5, y - 0.5, x + 0.5, y + 0.5):
+                _sa_lampe(z, x * T, y * T, (255, 196, 110), 120)
+
+    def table_centre(tw, th, nappe=None, ass=0, chaises=True):
+        if tw > w - 1 or th > h - 1:
+            return
+        for ddx, ddy in ((0, 0), (-2, 0), (2, 0), (-3, 0), (3, 0), (0, -0.5), (0, 0.5), (-2, 0.5), (2, -0.5), (-3, 0.5), (3, -0.5)):
+            c, r = cx - tw / 2.0 + ddx, cy - th / 2.0 + ddy
+            if c < ix0 + 0.3 or c + tw > ix1 - 0.3 or r < iy0 + 0.2 or r + th > iy1 - 0.2:
+                continue
+            if ok(c, r, c + tw, r + th):
+                _sa_table(z, c, r, tw, th, nappe, ass)
+                if chaises and th + 1.4 < h:
+                    _sa_chaises(z, c, r, tw, th)
+                return
+
+    def tapis(wd, hd, col):
+        wd, hd = min(wd, w - 0.6), min(hd, h - 0.6)
+        _sa_tapis(z, cx - wd / 2, cy - hd / 2, cx + wd / 2, cy + hd / 2, col)
+
+    def canape(c, r, tw, th, col=(150, 30, 40)):
+        for ddx, ddy in ((0, 0), (-2, 0), (2, 0), (-3, 0), (3, 0), (0, 0.6), (0, -0.6), (-2, 0.6), (2, -0.6)):
+            a, b = c + ddx, r + ddy
+            if a < ix0 or a + tw > ix1 or b < iy0 or b + th > iy1:
+                continue
+            if ok(a, b, a + tw, b + th):
+                _sa_canape(z, a, b, tw, th, col)
+                return
+
+    def tas(c, r, n, etale=42):
+        if ok(c - 1, r - 1, c + 1, r + 1):
+            _sa_tas_cadeaux(z, rng, c * T, r * T, n, etale)
+
+    cold = theme in ("labo", "securite", "tech")
+    vert = theme in ("jeux", "serre")
+    col_amb = (0, 110, 150) if cold else ((50, 130, 90) if vert else (150, 108, 64))
+    if theme == "couloir":
+        for x in range(int(ix0) + 4, int(ix1) - 2, 9):
+            _sa_g(z, (150, 108, 64), x * T, cy * T, 170)
+    else:
+        _sa_g(z, col_amb, cx * T, cy * T, min(300, max(w, h) * T * 0.6))
+
+    if theme == "atelier":
+        etageres()
+        table_centre(4, 1.6, (60, 90, 60))
+        tas(ix0 + 1.6, iy1 - 1.3, 5)
+    elif theme == "jouets":
+        etageres()
+        tapis(6, 3, BLEU)
+        tas(ix0 + 1.5, iy1 - 1.3, 7)
+        tas(ix1 - 1.5, iy1 - 1.3, 6)
+        sapins_coins()
+    elif theme == "biblio":
+        etageres()
+        tapis(6, 3, BLEU)
+        table_centre(3, 1.4, (70, 50, 90))
+    elif theme in ("salon", "cheminee"):
+        tapis(6, 3.4, VERT)
+        if ok(cx - 1.3, iy0, cx + 1.3, iy0 + 1):
+            _sa_r(z, _L_OBJ, (66, 60, 68), (cx - 1.3) * T, iy0 * T + 6, 2.6 * T, 56)
+            _sa_r(z, _L_OBJ, (20, 12, 10), (cx - 1.0) * T, iy0 * T + 22, 2.0 * T, 38)
+            _sa_solide_r(z, (cx - 1.3) * T, iy0 * T + 6, 2.6 * T, 56)
+            _sa_g(z, (200, 100, 40), cx * T, (iy0 + 1.2) * T, 170)
+        canape(cx - 1.8, cy - 0.2, 3.6, 1.0)
+        canape(cx - 1.8, cy + 1.2, 3.6, 0.9)
+        sapins_coins()
+    elif theme == "garderobe":
+        rangee((88, 56, 34), 78)
+        tapis(5, 2.4, (90, 30, 60))
+    elif theme == "labo":
+        ecrans(4)
+        _sa_c(z, _L_OBJ, (30, 50, 96), cx * T, cy * T + 20, 70)
+        _sa_c(z, _L_OBJ, (0, 200, 235), cx * T, cy * T + 20, 70, 4)
+        _sa_c(z, _L_OBJ, (0, 235, 255), cx * T, cy * T + 20, 20)
+        _sa_solide_c(z, cx * T, cy * T + 20, 70)
+        _sa_g(z, (0, 150, 180), cx * T, cy * T + 20, 230)
+    elif theme == "manger":
+        tapis(7, 3, ROUGE)
+        table_centre(5.4, 1.8, (150, 36, 44), 6)
+    elif theme == "galerie":
+        for c in range(int(ix0) + 1, int(ix1) - 2, 3):
+            _sa_r(z, _L_OBJ, _SA_OR, c * T, iy0 * T + 4, 78, 50, 4)
+            _sa_r(z, _L_OBJ, rng.choice([(60, 90, 150), (150, 60, 60), (60, 120, 80), (140, 110, 60)]), c * T + 6, iy0 * T + 10, 66, 38, 3)
+        tapis(w - 1.6, 1.8, ROUGE)
+        for x in (ix0 + 1.0, ix1 - 1.0):
+            if ok(x - 0.7, cy - 0.7, x + 0.7, cy + 0.7):
+                _sa_statue(z, x * T, (cy + 0.2) * T)
+    elif theme == "chambre":
+        if ok(ix0 + 0.4, iy0 + 0.4, ix0 + 3.0, iy0 + 3.6):
+            _sa_lit(z, (ix0 + 0.5) * T, (iy0 + 0.5) * T, (60, 90, 170) if rng.random() < 0.5 else (170, 60, 90))
+        if ok(ix1 - 2.2, iy0, ix1, iy0 + 1.6):
+            _sa_r(z, _L_OBJ, (88, 56, 34), (ix1 - 2.1) * T, iy0 * T + 4, 2.0 * T, 84, 6)
+            _sa_r(z, _L_OBJ, _SA_OR, (ix1 - 1.1) * T, iy0 * T + 4, 3, 84)
+            _sa_solide_r(z, (ix1 - 2.1) * T, iy0 * T + 4, 2.0 * T, 84)
+        tapis(4, 2.6, (90, 40, 70))
+    elif theme == "antichambre":
+        tapis(w - 3, h - 1.6, (90, 30, 60))
+        canape(cx - 3.2, cy - 0.6, 1.3, 1.3, (110, 40, 70))
+        canape(cx + 1.9, cy - 0.6, 1.3, 1.3, (110, 40, 70))
+        sapins_coins(0.8)
+        lampes_coins()
+    elif theme == "securite":
+        ecrans(5)
+        table_centre(3.4, 1.0, (40, 46, 70), 0, False)
+    elif theme == "couloir":
+        _sa_tapis(z, ix0 + 1, cy - 0.45, ix1 - 1, cy + 0.45, ROUGE)
+        for x in range(int(ix0) + 4, int(ix1) - 2, 9):
+            if ok(x - 0.5, iy0, x + 0.5, iy0 + 1):
+                _sa_lampe(z, x * T, (iy0 + 0.4) * T, (255, 196, 110), 120)
+        for x in range(int(ix0) + 8, int(ix1) - 3, 9):
+            if ok(x - 0.5, iy0, x + 1.5, iy0 + 1):
+                _sa_r(z, _L_OBJ, _SA_OR, x * T, iy0 * T + 6, 70, 46, 4)
+                _sa_r(z, _L_OBJ, rng.choice([(60, 90, 150), (150, 60, 60), (60, 120, 80)]), x * T + 6, iy0 * T + 12, 58, 34, 3)
+    elif theme == "cuisine":
+        for c in range(int(ix0), int(ix1) - 1, 2):
+            if ok(c, iy0, c + 2, iy0 + 1):
+                _sa_r(z, _L_OBJ, (150, 156, 164), c * T + 4, iy0 * T + 6, 2 * T - 8, 58)
+                _sa_r(z, _L_OBJ, (60, 66, 76), c * T + 40, iy0 * T + 16, 40, 30)
+                _sa_solide_r(z, c * T + 4, iy0 * T + 6, 2 * T - 8, 58)
+        table_centre(3.4, 1.3, (214, 200, 170), 0, False)
+    elif theme == "cellier":
+        etageres()
+        for _ in range(8):
+            c, r = rng.uniform(ix0 + 0.5, ix1 - 1.5), rng.uniform(iy0 + 1.2, iy1 - 1.5)
+            if ok(c - 0.2, r - 0.2, c + 1.1, r + 1.0):
+                _sa_r(z, _L_OBJ, (120, 84, 50), c * T, r * T, 50, 44, 4)
+                _sa_r(z, _L_OBJ, (80, 54, 30), c * T, r * T + 18, 50, 4)
+                _sa_solide_r(z, c * T, r * T, 50, 44)
+    elif theme == "repos":
+        tapis(6, 3.4, VERT)
+        canape(cx - 1.8, cy - 1.6, 3.6, 1.0, (60, 70, 130))
+        canape(cx - 1.8, cy + 0.8, 3.6, 0.9, (60, 70, 130))
+        sapins_coins()
+    elif theme == "hall":
+        tapis(w - 1.5, h - 0.8, ROUGE)
+        _sa_grand_sapin(z, cx * T, (cy - 0.2) * T, 0.8, rng)
+        lampes_coins()
+        sapins_coins(0.8)
+    elif theme == "jeux":
+        tapis(6.4, 3.6, VERT)
+        if ok(cx - 1.8, cy - 1.0, cx + 1.8, cy + 1.0) and w > 5 and h > 4.4:
+            _sa_r(z, _L_OBJ, (96, 60, 36), (cx - 1.8) * T, (cy - 1.0) * T, 3.6 * T, 2.0 * T, 12)
+            _sa_r(z, _L_OBJ, (20, 110, 70), (cx - 1.8) * T + 10, (cy - 1.0) * T + 10, 3.6 * T - 20, 2.0 * T - 20, 8)
+            for (bx, by, col) in ((-0.6, -0.2, (230, 40, 50)), (0.0, 0.2, (240, 240, 250)), (0.6, -0.3, (250, 210, 40))):
+                _sa_c(z, _L_OBJ, col, (cx + bx) * T, (cy + by) * T, 8)
+            _sa_solide_r(z, (cx - 1.8) * T, (cy - 1.0) * T, 3.6 * T, 2.0 * T)
+        canape(cx - 1.8, iy1 - 0.95, 3.6, 0.8)
+    elif theme == "gym":
+        for i in range(4):
+            c = ix0 + 0.6 + i * 1.8
+            if c + 1.2 < ix1 and ok(c, iy0, c + 1.3, iy0 + 1.6):
+                _sa_r(z, _L_OBJ, (96, 100, 110), c * T, iy0 * T + 6, 70, 100, 6)
+                _sa_r(z, _L_OBJ, (30, 34, 44), c * T + 8, iy0 * T + 16, 54, 40, 4)
+                _sa_solide_r(z, c * T, iy0 * T + 6, 70, 100)
+        if ok(cx - 1.5, iy1 - 1.4, cx + 1.5, iy1 - 0.6):
+            _sa_r(z, _L_OBJ, (140, 144, 156), (cx - 1.5) * T, (iy1 - 1.3) * T, 3.0 * T, 40, 6)
+            _sa_solide_r(z, (cx - 1.5) * T, (iy1 - 1.3) * T, 3.0 * T, 40)
+    elif theme == "tech":
+        ecrans(3)
+        table_centre(3.4, 1.0, (40, 46, 70), 0, False)
+        if ok(ix1 - 1.8, cy - 0.5, ix1, cy + 1.5):
+            for i in range(2):
+                _sa_r(z, _L_OBJ, (40, 46, 70), (ix1 - 1.7) * T, (cy - 0.4 + i * 1.0) * T, 80, 52, 6)
+                _sa_c(z, _L_OBJ, (0, 235, 255) if i else (255, 40, 200), (ix1 - 1.7) * T + 14, (cy - 0.4 + i * 1.0) * T + 14, 3)
+                _sa_solide_r(z, (ix1 - 1.7) * T, (cy - 0.4 + i * 1.0) * T, 80, 52)
+    elif theme == "bureau":
+        etageres()
+        if ok(cx - 1.2, cy - 0.5, cx + 1.2, cy + 1.2):
+            _sa_table(z, cx - 1.2, cy - 0.5, 2.4, 1.0)
+        canape(ix1 - 1.1, iy0 + 1.6, 0.9, 2.2, (60, 70, 130))
+        tapis(4.4, 2.6, (40, 40, 80))
+    elif theme == "vestiaire":
+        rangee((96, 100, 110), 74)
+        if ok(cx - 1.5, cy, cx + 1.5, cy + 1.0):
+            _sa_r(z, _L_OBJ, (110, 84, 56), (cx - 1.5) * T, cy * T, 3.0 * T, 36, 6)
+            _sa_solide_r(z, (cx - 1.5) * T, cy * T, 3.0 * T, 36)
+    elif theme == "vestibule":
+        _sa_tapis(z, cx - 1.2, iy0 + 0.4, cx + 1.2, iy1, ROUGE)
+        lampes_coins()
+        sapins_coins(0.8)
+    elif theme == "trophees":
+        for c in range(int(ix0) + 1, int(ix1) - 2, 3):
+            if ok(c, iy0, c + 1.6, iy0 + 1):
+                _sa_r(z, _L_OBJ, (80, 100, 140), c * T, iy0 * T + 6, 100, 56, 6)
+                _sa_r(z, _L_OBJ, _SA_OR, c * T + 30, iy0 * T + 18, 40, 34, 4)
+                _sa_g(z, (255, 214, 120), c * T + 50, iy0 * T + 34, 80)
+                _sa_solide_r(z, c * T, iy0 * T + 6, 100, 56)
+        if ok(cx - 0.8, cy - 0.3, cx + 0.8, cy + 1.3):
+            _sa_statue(z, cx * T, (cy + 0.7) * T)
+    elif theme == "serre":
+        for _ in range(11):
+            c, r = rng.uniform(ix0 + 0.7, ix1 - 0.7), rng.uniform(iy0 + 0.9, iy1 - 0.7)
+            if ok(c - 0.6, r - 0.6, c + 0.6, r + 0.6) and abs(c - cx) + abs(r - cy) > 2.2:
+                _sa_sapin(z, c * T, r * T, 0.6, True, True, rng)
+        _sa_fontaine(z, cx * T, cy * T, 55)
+    elif theme == "suite":
+        _sa_tapis(z, ix0 + 1.0, iy0 + 0.4, ix1 - 1.0, iy1 - 0.8, ROUGE)
+        _sa_lit_pere_noel(z, (cx - 2.0) * T, (iy0 + 1.3) * T)
+        for nx in (cx - 3.0, cx + 2.1):
+            _sa_r(z, _L_OBJ, (100, 64, 38), nx * T, (iy0 + 1.5) * T, 56, 48, 8)
+            _sa_c(z, _L_OBJ, (255, 222, 140), nx * T + 28, (iy0 + 1.5) * T + 24, 12)
+            _sa_g(z, (230, 170, 90), nx * T + 28, (iy0 + 1.5) * T + 24, 170)
+            _sa_solide_r(z, nx * T, (iy0 + 1.5) * T, 56, 48)
+        etageres()
+        if ok(ix1 - 2.2, iy1 - 2.2, ix1, iy1):
+            _sa_r(z, _L_OBJ, (88, 56, 34), (ix1 - 2.0) * T, (iy1 - 1.6) * T, 100, 90, 8)
+            _sa_solide_r(z, (ix1 - 2.0) * T, (iy1 - 1.6) * T, 100, 90)
+        sapins_coins(0.8)
+    elif theme == "coffre":
+        _sa_tapis(z, ix0 + 1.2, iy0 + 1.0, ix1 - 1.2, iy1 - 1.2, VERT)
+        etageres()
+        _sa_tas_cadeaux(z, rng, cx * T, (cy - 0.2) * T, 26, 120)
+        _sa_g(z, (255, 214, 120), cx * T, (cy - 0.2) * T, 230)
+        sapins_coins(0.8)
+    if theme not in ("couloir", "hall", "vestibule", "antichambre"):
+        lampes_coins()
+
+
+# ---------- fonctionnement : entrée dans la mission, déplacement, caméra, affichage ----------
+def _sa_zone_obtenir(nom):
+    z = _SA_ZONES.get(nom)
+    if z is None:
+        z = _sa_build_quartier() if nom == "quartier" else _sa_build_maison()
+        _sa_indexer(z)
+        _SA_ZONES[nom] = z
+    return z
+
+
+def santa_changer_zone(nom, arrivee="depart"):
+    z = _sa_zone_obtenir(nom)
+    SANTA["zone"] = nom
+    SANTA["surf"] = {}
+    SANTA["x"], SANTA["y"] = z["spawn_retour"] if (arrivee == "retour" and "spawn_retour" in z) else z["spawn"]
+    SANTA["cd"] = _time.time() + 1.5                       # on laisse un instant avant de pouvoir reprendre un portail
+    cam_x = min(max(SANTA["x"] - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR))
+    cam_y = min(max(SANTA["y"] - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR))
+    _sa_gerer(z, cam_x, cam_y, True)
+
+
+def santa_demarrer():
+    PARC["actif"] = True                                   # on réutilise l'état « parc » : mêmes commandes, même joystick
+    SANTA["actif"] = True
+    SANTA["face"] = 1
+    SANTA["neige"] = [[random.uniform(0, LARGEUR), random.uniform(0, HAUTEUR), random.uniform(60, 150), random.uniform(-25, 10), random.choice((1, 1, 2, 2, 3))] for _ in range(70)]
+    santa_changer_zone("quartier")
+
+
+def santa_liberer():
+    SANTA.update(actif=False, surf={}, neige=[])
+    _SA_ZONES.clear()
+    _SA_LUEURS.clear()
+    _SA_LUEURS_G.clear()
+    _SA_HUD.clear()
+
+
+_SA_HUD = {}
+
+
+def _sa_hud_texte(cle, police, texte, couleur):
+    """Les textes de l'interface sont dessinés une seule fois puis réutilisés (écrire du texte à chaque image coûte cher sur téléphone)."""
+    t = _SA_HUD.get(cle)
+    if t is None:
+        t = _SA_HUD[cle] = rendu_texte(police, texte, True, couleur)
+    return t
+
+
+def _sa_minicarte(z, pw, ph):
+    m = _SA_HUD.get(("mini", z["nom"]))
+    if m is None:
+        m = pygame.Surface((pw, ph))
+        m.fill((12, 16, 30))
+        if z.get("pieces"):
+            for (_n, c0, r0, c1, r1) in z["pieces"]:
+                pygame.draw.rect(m, (74, 54, 46), (int(c0 * pw / z["cols"]), int(r0 * ph / z["rows"]), int((c1 - c0) * pw / z["cols"]) + 1, int((r1 - r0) * ph / z["rows"]) + 1))
+            pygame.draw.rect(m, (60, 80, 60), (int(3 * pw / z["cols"]), int(2 * ph / z["rows"]), int(106 * pw / z["cols"]), int(62 * ph / z["rows"])), 1)
+        else:
+            pygame.draw.rect(m, (44, 48, 76), (0, int(12 * ph / z["rows"]), pw, max(2, int(4 * ph / z["rows"]))))
+        for so in z["sorties"]:
+            pygame.draw.circle(m, JAUNE_CYBER, (int((so["rect"][0] + so["rect"][2]) / 2 * pw / z["w"]), int((so["rect"][1] + so["rect"][3]) / 2 * ph / z["h"])), 4)
+        pygame.draw.rect(m, (110, 130, 190), (0, 0, pw, ph), 2)
+        _SA_HUD[("mini", z["nom"])] = m
+    return m
+
+
+def jouer_santa():
+    z = _SA_ZONES.get(SANTA["zone"])
+    if z is None or (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
+        parc_liberer()
+        lancer_transition(("etat", ETAT_MENU))
+        return
+    # le déplacement suit le TEMPS (et non le nombre d'images) : même vitesse à 30 ou à 60 images par seconde
+    f = min(2.6, max(0.5, clock.get_time() / 16.667))
+    dx = dy = 0.0
+    vit = joueur_vitesse * _facteur_vitesse() * SANTA_VITESSE * f
+    if joystick_actif:
+        vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
+        dist = math.hypot(vx, vy)
+        if dist > CTRL["dz"]:
+            dx, dy = vx / dist * vit, vy / dist * vit
+            if vx < -15:
+                SANTA["face"] = 0
+            elif vx > 15:
+                SANTA["face"] = 1
+    im = _in_deplacement()
+    if im is not None:
+        dx, dy = im[0] * vit, im[1] * vit
+        if im[0] < -0.2:
+            SANTA["face"] = 0
+        elif im[0] > 0.2:
+            SANTA["face"] = 1
+    n = max(1, int(math.ceil(max(abs(dx), abs(dy)) / 7.0)))           # petits pas : on ne traverse jamais un mur, même si une image est longue
+    px_, py_ = dx / n, dy / n
+    for _ in range(n):
+        if px_ != 0 and not _sa_bloque(z, SANTA["x"] + px_, SANTA["y"]):
+            SANTA["x"] += px_
+        if py_ != 0 and not _sa_bloque(z, SANTA["x"], SANTA["y"] + py_):
+            SANTA["y"] += py_
+    # portails (quartier <-> propriété)
+    if not TRANS["actif"] and _time.time() > SANTA["cd"]:
+        for so in z["sorties"]:
+            a, b, c, d = so["rect"]
+            if a <= SANTA["x"] <= c and b <= SANTA["y"] <= d:
+                SANTA["cd"] = _time.time() + 6.0
+                lancer_transition(("santa_zone", so["vers"], so["arrivee"]))
+                break
+    cam_x = int(min(max(SANTA["x"] - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR)))
+    cam_y = int(min(max(SANTA["y"] - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR)))
+    _sa_gerer(z, cam_x, cam_y)
+    for a in range(max(0, cam_x // SA_CH), min(z["nc"] - 1, (cam_x + LARGEUR) // SA_CH) + 1):
+        for b in range(max(0, cam_y // SA_CH), min(z["nr"] - 1, (cam_y + HAUTEUR) // SA_CH) + 1):
+            surf = SANTA["surf"].get((a, b))
+            if surf is not None:
+                ecran.blit(surf, (a * SA_CH - cam_x, b * SA_CH - cam_y))
+            else:
+                ecran.fill(z["fond"], (a * SA_CH - cam_x, b * SA_CH - cam_y, SA_CH, SA_CH))
+    sx, sy = int(SANTA["x"] - cam_x), int(SANTA["y"] - cam_y)
+    pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 18, sy + 8, 36, 14))
+    if MODE_GRAPHIQUE == "REALISTE":
+        img = img_joueur_droite if SANTA["face"] else img_joueur_gauche
+        ecran.blit(img, (sx - img.get_width() // 2, sy - img.get_height() // 2))
+    else:
+        pygame.draw.rect(ecran, VERT_FLUO, (sx - 16, sy - 16, 32, 32))
+    # neige qui tombe (seulement dehors)
+    if _sa_dehors(z, SANTA["x"], SANTA["y"]):
+        dt = min(0.07, clock.get_time() / 1000.0)
+        for fl in SANTA["neige"]:
+            fl[1] += fl[2] * dt
+            fl[0] += fl[3] * dt
+            if fl[1] > HAUTEUR + 4:
+                fl[1], fl[0] = -4.0, random.uniform(0, LARGEUR)
+            if fl[0] < -4:
+                fl[0] = LARGEUR + 4.0
+            ecran.fill((236, 243, 255), (int(fl[0]), int(fl[1]), fl[4], fl[4]))
+    # interface : titre, plan, joystick, bouton de sortie
+    titre = "LE QUARTIER" if SANTA["zone"] == "quartier" else "LA PROPRIÉTÉ DU PÈRE NOËL"
+    t1 = _sa_hud_texte(("titre", SANTA["zone"]), police_jeu, "SANTA'S SECRET  •  " + titre, BLANC_NEON)
+    fond_t = pygame.Rect(LARGEUR // 2 - t1.get_width() // 2 - 18, 14, t1.get_width() + 36, t1.get_height() + 14)
+    pygame.draw.rect(ecran, (14, 18, 36), fond_t, 0, border_radius=12)
+    pygame.draw.rect(ecran, ROUGE_ALERTE, fond_t, 2, border_radius=12)
+    ecran.blit(t1, (fond_t.x + 18, fond_t.y + 7))
+    pw = 230
+    ph = int(pw * z["h"] / z["w"])
+    mx0 = 24 if rect_bouton_pause.centerx > LARGEUR // 2 else LARGEUR - pw - 24
+    ecran.blit(_sa_minicarte(z, pw, ph), (mx0, 24))
+    pygame.draw.circle(ecran, ROUGE_ALERTE, (int(mx0 + SANTA["x"] * pw / z["w"]), int(24 + SANTA["y"] * ph / z["h"])), 4)
+    ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
+    DRAW.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
+    DRAW.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
+    DRAW.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
+    bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
+    info = _sa_hud_texte("info", police_petite, "ENVIRONNEMENT DE TEST  •  la mission arrive bientôt", BLANC_NEON)
+    ecran.blit(info, (LARGEUR // 2 - info.get_width() // 2, HAUTEUR - 36))
+
+
+# ---------- icône du menu (visible dès maintenant ; verrouillée avant le 25 décembre) ----------
+def dessiner_icone_santa():
+    cx, cy = rect_icone_santa.center
+    dessiner_halo(cx, cy, 60, ROUGE_ALERTE, 0.45, 2)
+    DRAW.circle(ecran, GRIS_HACKER, (cx, cy), 35)
+    DRAW.circle(ecran, ROUGE_ALERTE, (cx, cy), 35, 3)
+    DRAW.polygon(ecran, (30, 160, 80), [(cx, cy - 24), (cx - 13, cy - 6), (cx + 13, cy - 6)])
+    DRAW.polygon(ecran, (30, 160, 80), [(cx, cy - 14), (cx - 17, cy + 8), (cx + 17, cy + 8)])
+    DRAW.rect(ecran, (120, 80, 44), (cx - 3, cy + 8, 6, 7))
+    DRAW.circle(ecran, JAUNE_CYBER, (cx, cy - 25), 4)
+    DRAW.circle(ecran, ROUGE_ALERTE, (cx - 6, cy - 2), 3)
+    DRAW.circle(ecran, JAUNE_CYBER, (cx + 7, cy + 3), 3)
+    if not santa_disponible():                                                     # cadenas
+        DRAW.rect(ecran, (240, 245, 255), (cx + 8, cy + 8, 22, 17), 0, border_radius=3)
+        DRAW.arc(ecran, (240, 245, 255), (cx + 11, cy - 1, 16, 18), 0, math.pi, 3)
+        DRAW.circle(ecran, (20, 25, 35), (cx + 19, cy + 16), 3)
+    elif not santa_ouverte_au_public():                                              # accès en avance (toi seulement) : pastille TEST
+        pastille = rendu_texte(police_petite, "TEST", True, (20, 25, 35))
+        DRAW.rect(ecran, JAUNE_CYBER, (cx - 24, cy - 40, 48, 18), 0, border_radius=6)
+        ecran.blit(pastille, (cx - pastille.get_width() // 2, cy - 40 + 9 - pastille.get_height() // 2))
+    t_sa = rendu_texte(police_petite, "SANTA", True, ROUGE_ALERTE)
+    ecran.blit(t_sa, (cx - t_sa.get_width() // 2, rect_icone_santa.bottom + 6))
+
+
+def dessiner_toast_santa():
+    """Message affiché quelques secondes quand on touche l'icône verrouillée."""
+    if _time.time() - SANTA["toast_t"] > 4.0:
+        return
+    l1 = rendu_texte(police_jeu, "Mission spéciale : SANTA'S SECRET", True, BLANC_NEON)
+    l2 = rendu_texte(police_petite, "Disponible à partir du 25 décembre", True, JAUNE_CYBER)
+    w = max(l1.get_width(), l2.get_width()) + 60
+    r = pygame.Rect(LARGEUR // 2 - w // 2, HAUTEUR - 230, w, 100)
+    pygame.draw.rect(ecran, (14, 18, 36), r, 0, border_radius=16)
+    pygame.draw.rect(ecran, ROUGE_ALERTE, r, 3, border_radius=16)
+    ecran.blit(l1, (r.centerx - l1.get_width() // 2, r.y + 16))
+    ecran.blit(l2, (r.centerx - l2.get_width() // 2, r.y + 60))
 
 
 # ==================== ARÈNE EN LIGNE : combat entre joueurs dans le Parc (visée manuelle L2 / R2) ====================
@@ -3635,7 +5007,7 @@ def chemin_donnees(nom):
 # ==================== PROTECTION DU JEU (dissuasion) ====================
 # Empreinte du code officiel : calculée à la livraison. Si main.py est modifié, le jeu affiche « VERSION MODIFIÉE ».
 # (Tu modifies toi-même le code ? Lance le jeu, copie « Empreinte actuelle » affichée dans la console, colle-la ci-dessous.)
-EMPREINTE_OFFICIELLE = "2fa253e408ed5dc2e6046ba386b14936e175b21379c8a5190b2c081c910a1d58"
+EMPREINTE_OFFICIELLE = "9b1ca4e85d40407686a39367f75c9108fc8e9080c9ebd5ba9963b343187910fb"
 
 
 def _empreinte_du_fichier():
@@ -4169,6 +5541,254 @@ def _ecran_precoce():
 _ecran_precoce()
 
 
+# ==================== AMBIANCE DE NOËL (1er décembre → 6 janvier) ====================
+# Musique : une playlist de 5 pistes qui s'enchaînent (la dernière est suivie de la première) à la place de la musique habituelle.
+# Décor : neige, guirlandes lumineuses, sapins décorés dans le solo (murs, toits de la ville) et dans le mode Devil (salle).
+NOEL_FORCE = None                  # None = automatique (période de Noël) ; True = toujours actif (pour tester) ; False = jamais
+NOEL_PISTES = ["noel_1_silent_night", "noel_2_oh_xmas", "noel_3_winter_wind", "noel_4_wintery_loop", "noel_5_christmass"]
+_NOEL = {"i": 0, "joue": False, "dispo": True}
+_NOEL_CACHE = {"t": -99.0, "v": False}
+_NOEL_AMPOULES = [(255, 70, 80), (255, 214, 90), (90, 230, 130), (100, 170, 255)]
+
+
+def noel_actif():
+    """Vrai du 1er décembre au 6 janvier (date du serveur, pas celle du téléphone)."""
+    if NOEL_FORCE is not None:
+        return bool(NOEL_FORCE)
+    maintenant = _time.time()
+    if maintenant - _NOEL_CACHE["t"] > 30.0:
+        _NOEL_CACHE["t"] = maintenant
+        try:
+            g = _time.gmtime(heure_serveur_s())
+            _NOEL_CACHE["v"] = (g.tm_mon == 12) or (g.tm_mon == 1 and g.tm_mday <= 6)
+        except Exception:
+            _NOEL_CACHE["v"] = False
+    return _NOEL_CACHE["v"]
+
+
+# ---------- musique : playlist en boucle ----------
+def _noel_chemin(i):
+    return _asset(NOEL_PISTES[i % len(NOEL_PISTES)] + (".ogg" if IS_WEB else ".mp3"))
+
+
+def musique_ambiance_charger():
+    """Charge la musique d'ambiance : playlist de Noël pendant les fêtes (si les fichiers sont là), sinon la musique habituelle."""
+    if noel_actif():
+        try:
+            pygame.mixer.music.load(_noel_chemin(_NOEL["i"]))
+            _NOEL["dispo"] = True
+            return
+        except Exception as e:
+            print(f"⚠️ Musique de Noël indisponible : {e}")
+            _NOEL["dispo"] = False
+    pygame.mixer.music.load(_asset("musique_ambiance.ogg" if IS_WEB else "musique_ambiance.mp3"))
+
+
+def noel_musique_en_cours():
+    return noel_actif() and _NOEL["dispo"] and _NOEL["joue"]
+
+
+def _noel_jouer(i):
+    """Joue la piste i (si elle ne se charge pas, essaie la suivante ; si aucune ne marche, on revient à la musique habituelle)."""
+    for k in range(len(NOEL_PISTES)):
+        try:
+            _NOEL["i"] = (i + k) % len(NOEL_PISTES)
+            pygame.mixer.music.load(_noel_chemin(_NOEL["i"]))
+            pygame.mixer.music.play(0)
+            _NOEL["joue"] = True
+            return True
+        except Exception as e:
+            print(f"⚠️ Piste de Noël {NOEL_PISTES[_NOEL['i']]} : {e}")
+    _NOEL["dispo"], _NOEL["joue"] = False, False
+    return False
+
+
+def musique_demarrer():
+    """Lance la musique d'ambiance (à la place de pygame.mixer.music.play(-1))."""
+    if noel_actif() and _NOEL["dispo"]:
+        if _NOEL["joue"] and pygame.mixer.music.get_busy():
+            return                                          # la playlist tourne déjà : on ne la relance pas
+        if _noel_jouer(_NOEL["i"]):
+            return
+    pygame.mixer.music.load(_asset("musique_ambiance.ogg" if IS_WEB else "musique_ambiance.mp3"))
+    pygame.mixer.music.play(-1)
+
+
+def noel_musique_tick():
+    """À appeler à chaque image : quand une piste se termine, la suivante démarre ; après la dernière, on recommence par la première."""
+    if not (_NOEL["joue"] and _NOEL["dispo"] and MUSIQUE_ACTIVE and noel_actif()):
+        return
+    try:
+        if PARAMS["vol_musique"] <= 0:
+            return                                          # musique coupée dans les réglages (en pause) : on n'enchaîne pas
+        if not pygame.mixer.music.get_busy():
+            _noel_jouer(_NOEL["i"] + 1)
+            appliquer_audio()
+    except Exception as e:
+        print(f"⚠️ Enchaînement des musiques : {e}")
+
+
+# ---------- décor : sapin décoré, neige, guirlandes ----------
+def noel_sapin(s, cx, base_y, h):
+    """Sapin décoré (surface opaque ou transparente) : 3 étages, neige, guirlande dorée, boules colorées, étoile."""
+    pg = pygame.draw
+    pg.rect(s, (80, 50, 30), (int(cx - h * 0.05), int(base_y - h * 0.14), max(2, int(h * 0.1)), max(2, int(h * 0.14))))
+    for (ap, bs, lg, col) in ((1.0, 0.58, 0.22, (36, 118, 66)), (0.8, 0.34, 0.3, (26, 98, 56)), (0.55, 0.12, 0.36, (18, 78, 46))):
+        pts = [(cx, base_y - h * ap), (cx - h * lg, base_y - h * bs), (cx + h * lg, base_y - h * bs)]
+        pg.polygon(s, col, [(int(x), int(y)) for x, y in pts])
+        pg.polygon(s, (214, 226, 250), [(int(cx), int(base_y - h * ap)), (int(cx - h * lg * 0.42), int(base_y - h * (ap - 0.1 * 1.4))), (int(cx + h * lg * 0.42), int(base_y - h * (ap - 0.1 * 1.4)))])
+    for k, y in enumerate((0.72, 0.46, 0.22)):
+        w = h * (0.14 + 0.1 * k)
+        pg.line(s, (255, 214, 100), (int(cx - w), int(base_y - h * y)), (int(cx + w), int(base_y - h * (y - 0.06))), max(1, int(h * 0.025)))
+    alea = random.Random(int(h) * 7 + int(cx))
+    for i in range(9):
+        yy = alea.uniform(0.2, 0.85)
+        demi = h * (0.06 + 0.25 * (1 - yy))
+        pg.circle(s, _NOEL_AMPOULES[i % 4], (int(cx + alea.uniform(-demi, demi)), int(base_y - h * yy)), max(2, int(h * 0.04)))
+    star = [(cx + h * 0.07 * (1 if i % 2 == 0 else 0.45) * math.sin(math.radians(i * 36)), base_y - h * 1.02 - h * 0.07 * (1 if i % 2 == 0 else 0.45) * math.cos(math.radians(i * 36))) for i in range(10)]
+    pg.polygon(s, (255, 220, 90), [(int(x), int(y)) for x, y in star])
+
+
+def noel_decorer_mur(t, masque, variante):
+    """Neige sur les bords des murs côté couloir + guirlande d'ampoules (tuile mise en cache : aucun coût pendant le jeu)."""
+    pg = pygame.draw
+    T = TAILLE_CASE
+    pas = 17
+    neige, ombre_n = (236, 243, 255), (160, 182, 228)
+    for k in range(-6, T, pas):
+        j = (k * 7 + variante * 5 + masque * 3) % 5
+        if masque & 1:
+            pg.ellipse(t, ombre_n, (k, -4, pas + 8, 11 + j % 3))
+            pg.ellipse(t, neige, (k, -5, pas + 8, 8 + j % 3))
+        if masque & 2:
+            pg.ellipse(t, ombre_n, (k, T - 9 - j % 3, pas + 8, 11 + j % 3))
+            pg.ellipse(t, neige, (k, T - 11 - j % 3, pas + 8, 8 + j % 3))
+        if masque & 4:
+            pg.ellipse(t, ombre_n, (-4, k, 11 + j % 3, pas + 8))
+            pg.ellipse(t, neige, (-5, k, 8 + j % 3, pas + 8))
+        if masque & 8:
+            pg.ellipse(t, ombre_n, (T - 9 - j % 3, k, 11 + j % 3, pas + 8))
+            pg.ellipse(t, neige, (T - 11 - j % 3, k, 8 + j % 3, pas + 8))
+    for bit, horiz, bord in ((1, True, 17), (2, True, T - 18), (4, False, 17), (8, False, T - 18)):
+        if not masque & bit:
+            continue
+        pg.line(t, (36, 28, 24), (0, bord) if horiz else (bord, 0), (T, bord) if horiz else (bord, T), 1)
+        for n in range(4):
+            p = 10 + n * 25
+            col = _NOEL_AMPOULES[(n + variante + bit) % 4]
+            centre = (p, bord) if horiz else (bord, p)
+            pg.circle(t, melange((12, 15, 27), col, 0.30), centre, 6)
+            pg.circle(t, col, centre, 3)
+
+
+def noel_decorer_sol(t, variante):
+    """Petits flocons posés sur le sol."""
+    alea = random.Random(variante * 91 + 13)
+    T = TAILLE_CASE
+    for _ in range(7):
+        x, y = alea.randint(8, T - 9), alea.randint(8, T - 9)
+        pygame.draw.circle(t, (120, 142, 190), (x, y), alea.choice((1, 1, 2)))
+
+
+def noel_decorer_toit(s, rect):
+    """Toit de la ville : neige, ampoules sur le bord et un sapin décoré dans un coin."""
+    pg = pygame.draw
+    x, y, w, h = rect
+    alea = random.Random(x * 31 + y * 17 + w)
+    for _ in range(max(5, (w + h) // 36)):
+        bx, by = alea.randint(x, x + w - 22), alea.randint(y, y + h - 14)
+        pg.ellipse(s, (96, 112, 156), (bx, by + 3, alea.randint(20, 40), alea.randint(9, 16)))
+        pg.ellipse(s, (226, 236, 252), (bx, by, alea.randint(20, 40), alea.randint(9, 16)))
+    n = 0
+    for px in range(x + 8, x + w - 6, 20):
+        for py in (y + 4, y + h - 4):
+            pg.circle(s, _NOEL_AMPOULES[n % 4], (px, py), 3)
+            n += 1
+    for py in range(y + 16, y + h - 10, 20):
+        for px in (x + 4, x + w - 4):
+            pg.circle(s, _NOEL_AMPOULES[n % 4], (px, py), 3)
+            n += 1
+    noel_sapin(s, x + w - 34 if alea.random() < 0.5 else x + 34, y + h - 16, min(90, h * 0.6))
+
+
+# neige qui tombe devant le jeu (solo et Devil)
+_NOEL_NEIGE = []
+
+
+def noel_neige():
+    if not noel_actif():
+        return
+    nb = 30 if QUALITE["niveau"] < 1 else 70
+    if len(_NOEL_NEIGE) != nb:
+        _NOEL_NEIGE[:] = [[random.uniform(0, LARGEUR), random.uniform(0, HAUTEUR), random.uniform(50, 150), random.uniform(-22, 12), random.choice((1, 2, 2, 3))] for _ in range(nb)]
+    dt = min(0.07, clock.get_time() / 1000.0)
+    for f in _NOEL_NEIGE:
+        f[1] += f[2] * dt
+        f[0] += f[3] * dt
+        if f[1] > HAUTEUR + 4:
+            f[1], f[0] = -4.0, random.uniform(0, LARGEUR)
+        if f[0] < -4:
+            f[0] = LARGEUR + 4.0
+        ecran.fill((236, 243, 255), (int(f[0]), int(f[1]), f[4], f[4]))
+
+
+# salle du mode Devil : guirlandes et sapins posés sur les murs (dessinés une seule fois, puis simplement affichés)
+_NOEL_DEVIL = {"cle": None, "bandes": []}
+
+
+def _noel_devil_construire(T, nl, nc, B):
+    pg = pygame.draw
+    w, h, ep = nc * T, nl * T, B * T
+    haut = pygame.Surface((w, ep), pygame.SRCALPHA)
+    bas = pygame.Surface((w, ep), pygame.SRCALPHA)
+    gauche = pygame.Surface((ep, h), pygame.SRCALPHA)
+    droite = pygame.Surface((ep, h), pygame.SRCALPHA)
+
+    def guirlande(s, x0, y0, x1, y1, creux, nb):
+        pts = []
+        for i in range(nb + 1):
+            u = i / float(nb)
+            pts.append((x0 + (x1 - x0) * u, y0 + (y1 - y0) * u + creux * 4 * u * (1 - u)))
+        pg.lines(s, (30, 22, 18), False, [(int(a), int(b)) for a, b in pts], 3)
+        for i, (a, b) in enumerate(pts):
+            col = _NOEL_AMPOULES[i % 4]
+            pg.circle(s, col + (80,), (int(a), int(b)), 9)
+            pg.circle(s, col + (255,), (int(a), int(b)), 4)
+
+    yb = int(ep * 0.62)
+    for x in range(0, w, int(T * 3)):
+        guirlande(haut, x, yb, min(w, x + T * 3), yb, T * 0.14, 9)
+        guirlande(bas, x, ep - yb, min(w, x + T * 3), ep - yb, -T * 0.14, 9)
+    for y in range(0, h, int(T * 3)):
+        guirlande(gauche, yb, y, yb, min(h, y + T * 3), T * 0.14, 9)
+        guirlande(droite, ep - yb, y, ep - yb, min(h, y + T * 3), -T * 0.14, 9)
+    hs = int(ep * 0.8)
+    for k in range(5):                                                   # sapins sur les murs du haut et du bas
+        x = int((k + 0.5) * w / 5)
+        noel_sapin(haut, x, int(ep * 0.96), hs)
+        noel_sapin(bas, x + int(w / 10), int(ep * 0.96), hs)
+    for k in range(3):
+        y = int((k + 0.5) * h / 3)
+        noel_sapin(gauche, int(ep * 0.5), y + int(hs * 0.45), int(hs * 0.8))
+        noel_sapin(droite, int(ep * 0.5), y + int(hs * 0.45) + int(h / 6), int(hs * 0.8))
+    _NOEL_DEVIL["bandes"] = [(haut, 0, 0), (bas, 0, h - ep), (gauche, 0, 0), (droite, w - ep, 0)]
+
+
+def noel_devil_deco(ox, oy, T, nl, nc, B):
+    if not noel_actif():
+        return
+    cle = (T, nl, nc, B)
+    if _NOEL_DEVIL["cle"] != cle:
+        _NOEL_DEVIL["cle"] = cle
+        _noel_devil_construire(T, nl, nc, B)
+    larg_e, haut_e = ecran.get_size()
+    for (surf, dx, dy) in _NOEL_DEVIL["bandes"]:
+        x, y = ox + dx, oy + dy
+        if x + surf.get_width() < 0 or y + surf.get_height() < 0 or x > larg_e or y > haut_e:
+            continue
+        ecran.blit(surf, (x, y))
+
+
 # 2. CHARGEMENT DES SONS (fichiers déposés dans le dossier du jeu)
 try:
     pygame.mixer.init()
@@ -4186,7 +5806,7 @@ except Exception as e:
     SON_ACTIF = False
 
 try:
-    pygame.mixer.music.load(_asset("musique_ambiance.ogg" if IS_WEB else "musique_ambiance.mp3"))
+    musique_ambiance_charger()                      # playlist de Noël pendant les fêtes, sinon la musique habituelle
     pygame.mixer.music.set_volume(0.4)
     MUSIQUE_ACTIVE = True
 except Exception as e:
@@ -4300,9 +5920,9 @@ def dessiner_halo(x, y, rayon, couleur, intensite=1.0, min_q=1):
 _cache_tuiles = {}
 
 
-def tuile_mur(couleur, masque):
+def tuile_mur(couleur, masque, variante=0):
     """Mur sombre avec arête néon du côté des couloirs. masque : 1=haut 2=bas 4=gauche 8=droite."""
-    cle = ("m", couleur, masque)
+    cle = ("m", couleur, masque, variante if noel_actif() else -1)
     t = _cache_tuiles.get(cle)
     if t is None:
         T = TAILLE_CASE
@@ -4326,6 +5946,8 @@ def tuile_mur(couleur, masque):
                 DRAW.line(t, col, (i, 0), (i, T))
             if masque & 8:
                 DRAW.line(t, col, (T - 1 - i, 0), (T - 1 - i, T))
+        if noel_actif():
+            noel_decorer_mur(t, masque, variante)
         t = t.convert()
         _cache_tuiles[cle] = t
     return t
@@ -4333,7 +5955,7 @@ def tuile_mur(couleur, masque):
 
 def tuile_sol(couleur, variante, masque=0):
     """Sol sombre teinté. masque (1=haut 2=bas 4=gauche 8=droite) : murs voisins qui projettent une ombre."""
-    cle = ("s", couleur, variante, masque)
+    cle = ("s", couleur, variante, masque, noel_actif())
     t = _cache_tuiles.get(cle)
     if t is None:
         T = TAILLE_CASE
@@ -4362,6 +5984,8 @@ def tuile_sol(couleur, variante, masque=0):
                 if masque & 8:
                     DRAW.line(ombre, (0, 0, 8, a), (T - 1 - i, 0), (T - 1 - i, T))
             t.blit(ombre, (0, 0))
+        if noel_actif():
+            noel_decorer_sol(t, variante)
         t = t.convert()
         _cache_tuiles[cle] = t
     return t
@@ -4560,6 +6184,8 @@ def dessiner_toit(s, rect, couleur, alea):
         DRAW.rect(s, melange(base, (80, 95, 130), 0.55), (bx, by, bw, bh), 1)
     for px_, py_ in ((x, y), (x + w, y), (x, y + h), (x + w, y + h)):
         DRAW.circle(s, melange(couleur, BLANC_NEON, 0.4), (px_, py_), 3)
+    if noel_actif():                                    # Noël : neige, ampoules et sapin sur les toits
+        noel_decorer_toit(s, rect)
 
 
 def construire_tuile_ville():
@@ -5242,16 +6868,24 @@ def devil_musique(actif):
     """Ambiance Devil en boucle pendant les missions ; la musique normale du jeu revient en quittant le mode."""
     try:
         if actif:
-            pygame.mixer.music.load(_asset("ambiance_devil.ogg" if IS_WEB else "ambiance_devil.mp3"))
-            pygame.mixer.music.play(-1)
+            if noel_actif() and _NOEL["dispo"]:             # Noël : la même playlist que dans le solo continue
+                if not _NOEL["joue"]:
+                    musique_demarrer()
+            else:
+                pygame.mixer.music.load(_asset("ambiance_devil.ogg" if IS_WEB else "ambiance_devil.mp3"))
+                pygame.mixer.music.play(-1)
             DEVIL["musique"] = True
             _devil_volume_musique()
         else:
             DEVIL["musique"], DEVIL["duck_fin"] = False, None
             if MUSIQUE_ACTIVE:
-                pygame.mixer.music.load(_asset("musique_ambiance.ogg" if IS_WEB else "musique_ambiance.mp3"))
-                if musique_lancee:
-                    pygame.mixer.music.play(-1)
+                if noel_actif() and _NOEL["dispo"]:         # Noël : la playlist continue sans interruption
+                    if musique_lancee and not _NOEL["joue"]:
+                        musique_demarrer()
+                else:
+                    pygame.mixer.music.load(_asset("musique_ambiance.ogg" if IS_WEB else "musique_ambiance.mp3"))
+                    if musique_lancee:
+                        pygame.mixer.music.play(-1)
                 appliquer_audio()
             else:
                 pygame.mixer.music.stop()
@@ -5595,6 +7229,7 @@ def devil_dessiner_carte(ox, oy, l0, l1, c0, c1, t_ms):
         if x + w * T < 0 or y + h * T < 0 or x > larg_e or y > haut_e:
             continue
         ecran.blit(_devil_prop_surf(genre, h, w, var), (x, y))
+    noel_devil_deco(ox, oy, T, nl, nc, B)               # guirlandes et sapins de Noël sur les murs de la salle
     return lueurs
 
 
@@ -6154,12 +7789,13 @@ rect_icone_classement = pygame.Rect(220, 30, 70, 70)
 rect_icone_skins = pygame.Rect(310, 30, 70, 70)
 rect_icone_defis = pygame.Rect(400, 30, 70, 70)
 rect_icone_devil = pygame.Rect(490, 30, 70, 70)
+rect_icone_santa = pygame.Rect(670, 30, 70, 70)
 rect_icone_install = pygame.Rect(580, 30, 70, 70)
 # Rangée d'icônes du menu : Infos passe à droite (à côté du Profil) ; à gauche les icônes présentes se serrent sans trou
 # (Online : Classement et Skins s'ajoutent ; sur Pygame elles n'existent pas, donc pas de vide)
 rect_icone_infos.x = rect_icone_profil.x - 90
 for _i, _r in enumerate([rect_icone_params] + ([rect_icone_classement, rect_icone_skins] if IS_WEB else [])
-                        + [rect_icone_defis, rect_icone_devil, rect_icone_install]):
+                        + [rect_icone_defis, rect_icone_devil, rect_icone_santa, rect_icone_install]):
     _r.x = 40 + 90 * _i
 rect_recharger_photo = pygame.Rect(LARGEUR // 2 - 140, 280, 280, 45)
 rect_champ_pseudo = pygame.Rect(LARGEUR // 2 - 220, 350, 440, 60)
@@ -7941,7 +9577,7 @@ def _in_cibles():
             return _in_rects("rect_pause_continuer", "rect_pause_rejouer", "rect_pause_params", "rect_pause_quitter")
         return []
     if e == ETAT_MENU:
-        noms = ["rect_bouton_jouer", "rect_bouton_aide", "rect_bouton_boutique", "rect_icone_profil", "rect_icone_infos", "rect_icone_params", "rect_icone_defis", "rect_icone_devil"]
+        noms = ["rect_bouton_jouer", "rect_bouton_aide", "rect_bouton_boutique", "rect_icone_profil", "rect_icone_infos", "rect_icone_params", "rect_icone_defis", "rect_icone_devil", "rect_icone_santa"]
         if IS_WEB:
             noms += ["rect_bouton_multi", "rect_icone_classement", "rect_icone_skins"]
             if _inst_visible:
@@ -10158,7 +11794,7 @@ async def main():
                 _cible = TRANS["cible"]
                 TRANS["cible"] = None
                 if _cible is not None:
-                    if _cible[0] in ("commencer", "parc", "arene", "multi", "niveau"):
+                    if _cible[0] in ("commencer", "parc", "arene", "multi", "niveau", "santa"):
                         DEVIL["actif"] = False               # on quitte le mode Devil
                     if DEVIL["musique"] and _cible[0] not in ("rejouer", "suivant", "devil_niveau", "params", "retour_jeu"):
                         devil_musique(False)                 # on quitte les missions : la musique normale revient
@@ -10175,6 +11811,11 @@ async def main():
                     elif _cible[0] == "parc":
                         parc_demarrer()
                         etat_actuel = ETAT_PARC
+                    elif _cible[0] == "santa":
+                        santa_demarrer()
+                        etat_actuel = ETAT_PARC
+                    elif _cible[0] == "santa_zone":
+                        santa_changer_zone(_cible[1], _cible[2])
                     elif _cible[0] == "arene":
                         arene_demarrer()
                         etat_actuel = ETAT_PARC
@@ -10195,7 +11836,7 @@ async def main():
                         etat_actuel = ETAT_JEU
                         en_pause = False
                         if MUSIQUE_ACTIVE and not musique_lancee:
-                            pygame.mixer.music.play(-1)
+                            musique_demarrer()
                             musique_lancee = True
                             appliquer_audio()
                     elif _cible[0] == "devil":
@@ -10207,7 +11848,7 @@ async def main():
                         etat_actuel = ETAT_JEU
                         en_pause = False
                         if MUSIQUE_ACTIVE and not musique_lancee:
-                            pygame.mixer.music.play(-1)
+                            musique_demarrer()
                             musique_lancee = True
                             appliquer_audio()
                     elif _cible[0] == "quitter_partie":
@@ -10252,6 +11893,11 @@ async def main():
                 _ouvrir_install()
             elif rect_icone_devil.collidepoint(clic_x, clic_y):
                 lancer_transition(("devil",))
+            elif rect_icone_santa.collidepoint(clic_x, clic_y):
+                if santa_disponible():
+                    lancer_transition(("santa",))
+                else:
+                    SANTA["toast_t"] = _time.time()                     # mission pas encore ouverte : petit message
             elif rect_icone_params.collidepoint(clic_x, clic_y):
                 lancer_transition(("params", ETAT_MENU))
         elif etat_actuel == ETAT_NIVEAUX and clic_detecte:
@@ -10639,6 +12285,9 @@ async def main():
             t_dv = rendu_texte(police_petite, "DEVIL", True, ROSE_SYNTH)
             ecran.blit(t_dv, (cx_v - t_dv.get_width() // 2, rect_icone_devil.bottom + 6))
 
+            dessiner_icone_santa()                                               # mission spéciale de Noël
+            dessiner_toast_santa()
+
             if IS_WEB:
                 cx_t, cy_t = rect_icone_classement.center
                 dessiner_halo(cx_t, cy_t, 60, JAUNE_CYBER, 0.45, 2)
@@ -10952,7 +12601,7 @@ async def main():
                                     masque |= 4
                                 if ci < nb_colonnes_carte - 1 and lg[ci + 1] != 1:
                                     masque |= 8
-                                ecran.blit(tuile_mur(COULEUR_MUR, masque), (rx, ry))
+                                ecran.blit(tuile_mur(COULEUR_MUR, masque, (li * 5 + ci * 3) % 3), (rx, ry))
                                 continue
     
                             ms = 0
@@ -11093,6 +12742,7 @@ async def main():
                         dessiner_halo(jx_e, jy_e, 56, LASER["main"], 0.55)
 
                 dessiner_fx(ox, oy)
+                noel_neige()                                    # neige qui tombe (période de Noël)
                 if QUALITE["niveau"] >= 2:
                     ecran.blit(obtenir_vignette(), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
             if _echelle_active:
@@ -11215,6 +12865,7 @@ async def main():
         TMR["l"] += ((_tm1 - _tm0) * 1000.0 - TMR["l"]) * 0.1
         TMR["r"] += ((_tm2 - _tm1) * 1000.0 - TMR["r"]) * 0.1
         TMR["f"] += ((_tm3 - _tm2) * 1000.0 - TMR["f"]) * 0.1
+        noel_musique_tick()                                 # playlist de Noël : enchaîne les pistes
         clock.tick(60)
         adapter_qualite()
         if EXTRA["_essai"] and pygame.time.get_ticks() > 6000:
