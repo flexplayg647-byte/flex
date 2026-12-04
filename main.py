@@ -1718,7 +1718,7 @@ def jouer_parc():
 # Pas encore de gardes, de drones, de cadeaux ni de victoire : on peut seulement se promener dans le quartier puis dans la propriété.
 # Le décor n'est pas une image : il est dessiné par le code, par morceaux de 512 px créés au fur et à mesure (comme le Parc),
 # donc il reste net, léger, et la caméra suit le joueur.
-SANTA_TEST_LOCAL = True            # True : sur PC (version Pygame, pas la version web) la mission est jouable tout de suite, pour tester sans rien publier.
+SANTA_TEST_LOCAL = False           # False = verrouillée pour tout le monde sauf ton compte (version à publier). Mets True SEULEMENT sur ton PC pour tester sans compte Google.
 SANTA_ADMIN_EMAIL = "flexplayg647@gmail.com"      # sur le web, la mission est jouable en avance seulement avec ce compte Google (les autres voient le message du 25 décembre)
 SANTA_VITESSE = 1.15               # vitesse du joueur dans la mission (1.0 = comme le Parc ; la carte est grande, donc un peu plus vif)
 SANTA_OUVERTURE = 1798153200     # 25 décembre 2026, 00h00 heure de Paris (= 24 décembre 23h00 UTC)
@@ -2360,9 +2360,6 @@ def _sa_lit_pere_noel(z, x, y):
     _sa_l(z, _L_OBJ, (70, 46, 36), hx - 12, hy - 2, hx - 4, hy - 2, 3)
     _sa_l(z, _L_OBJ, (70, 46, 36), hx + 4, hy - 2, hx + 12, hy - 2, 3)
     _sa_solide_r(z, x, y, 256, 192)
-    _sa_t(z, (190, 215, 255), x + 226, y - 4, "z", 44)
-    _sa_t(z, (190, 215, 255), x + 252, y - 34, "Z", 58)
-    _sa_t(z, (190, 215, 255), x + 286, y - 74, "Z", 78)
     _sa_g(z, (120, 150, 255), x + 150, y + 30, 150)
 
 
@@ -2867,6 +2864,7 @@ def _sa_decor_piece(z, rng, mask, theme, ix0, iy0, ix1, iy1):
     elif theme == "suite":
         _sa_tapis(z, ix0 + 1.0, iy0 + 0.4, ix1 - 1.0, iy1 - 0.8, ROUGE)
         _sa_lit_pere_noel(z, (cx - 2.0) * T, (iy0 + 1.3) * T)
+        z["santa_pos"] = (cx * T, (iy0 + 2.8) * T)
         for nx in (cx - 3.0, cx + 2.1):
             _sa_r(z, _L_OBJ, (100, 64, 38), nx * T, (iy0 + 1.5) * T, 56, 48, 8)
             _sa_c(z, _L_OBJ, (255, 222, 140), nx * T + 28, (iy0 + 1.5) * T + 24, 12)
@@ -2906,6 +2904,7 @@ def santa_changer_zone(nom, arrivee="depart"):
     cam_x = min(max(SANTA["x"] - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR))
     cam_y = min(max(SANTA["y"] - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR))
     _sa_gerer(z, cam_x, cam_y, True)
+    santa_mission_zone(z)                                  # ennemis et cadeaux de cette zone
 
 
 def santa_demarrer():
@@ -2913,11 +2912,15 @@ def santa_demarrer():
     SANTA["actif"] = True
     SANTA["face"] = 1
     SANTA["neige"] = [[random.uniform(0, LARGEUR), random.uniform(0, HAUTEUR), random.uniform(60, 150), random.uniform(-25, 10), random.choice((1, 1, 2, 2, 3))] for _ in range(70)]
+    santa_mission_reset()
+    _sm_musique_debut()                                    # « We Wish You a Merry Christmas » pendant toute la mission
     santa_changer_zone("quartier")
 
 
 def santa_liberer():
     SANTA.update(actif=False, surf={}, neige=[])
+    SM.clear()
+    _sm_musique_fin()                                      # la playlist de Noël reprend
     _SA_ZONES.clear()
     _SA_LUEURS.clear()
     _SA_LUEURS_G.clear()
@@ -2953,17 +2956,888 @@ def _sa_minicarte(z, pw, ph):
     return m
 
 
+# ==================== MISSION SANTA'S SECRET : gardes, drones, cadeaux, Père Noël (pas encore de récompenses ni de fin) ====================
+SM_PV = 100
+SM_DEGATS = 12                     # dégâts d'un tir du joueur
+SM_CADENCE = 0.18                  # secondes entre deux tirs
+SM_V_BALLE = 1050.0
+SM_PORTEE = 950.0
+SM_LOCK = 1100.0                   # portée du verrouillage automatique (bouton VISER)
+SM_PIECES_CADEAUX = ["Atelier des lutins", "Salle des jouets", "Salle à manger", "Bureau", "Salle de jeux", "Salle des cadeaux"]
+# pv, vitesse de patrouille / de poursuite (px/s), portée et demi-angle de vue, cadence de tir, dégâts, vitesse du tir, rayon
+_SM_TYPES = {"garde": {"pv": 60, "v_pat": 95.0, "v_chasse": 215.0, "vue": 400.0, "demi": 0.72, "cad": 0.85, "deg": 9, "vb": 640.0, "r": 22},
+             "drone": {"pv": 36, "v_pat": 135.0, "v_chasse": 290.0, "vue": 480.0, "demi": 0.62, "cad": 0.55, "deg": 6, "vb": 720.0, "r": 20}}
+_SM_NC = 48                        # taille d'une case de la grille de déplacement des ennemis
+SM = {}
+_SM_SONS = {}
+_SM_ZZZ = {}
+
+
+def santa_mission_reset():
+    SM.clear()
+    SM.update(pv=float(SM_PV), mort_t=-9.0, tir=False, viser=False, id_tir=None, id_viser=None, id_aim=None, aim_actif=False, aim_kx=0.0, aim_ky=0.0,
+              aim_ang=0.0, aim_utilise=False, dirx=1.0, diry=0.0, t_tir=0.0, balles=[], balles_e=[], fx=[], ennemis=[], cadeaux=[], nb_cadeaux=0,
+              kills=0, flow={}, flow_t=-9.0, flow_cell=None, degat_t=-9.0, alerte=0.0, bruit=0.0, santa_reveille=False, ronfle_t=1.0, zz_t=-9.0,
+              reveil_t=-9.0, lock=None, msg="", msg_t=-9.0, nav=None, nice=True, tous=False, t_alarme=-9.0, n_ennemis=0)
+
+
+def _sm_msg(txt, duree=5.0):
+    SM["msg"], SM["msg_t"], SM["msg_d"] = txt, _time.time(), duree
+
+
+# ---------- sons de la mission (chargés une seule fois, volume = réglage des effets) ----------
+def _sm_son(nom):
+    if not SON_ACTIF:
+        return None
+    s = _SM_SONS.get(nom)
+    if s is None:
+        try:
+            s = _SM_SONS[nom] = pygame.mixer.Sound(_asset("sm_" + nom + (".ogg" if IS_WEB else ".mp3")))
+        except Exception as e:
+            print(f"⚠️ Son de mission « {nom} » indisponible : {e}")
+            s = _SM_SONS[nom] = False
+    return s or None
+
+
+def _sm_jouer(nom, vol=1.0):
+    s = _sm_son(nom)
+    if s is not None and vol > 0.02:
+        try:
+            ch = s.play()
+            if ch is not None:
+                ch.set_volume(min(1.0, vol * PARAMS["vol_effets"] / 10.0))
+        except Exception:
+            pass
+
+
+def _sm_tir_son(x, y, vol=0.5):
+    """Tir entendu avec un volume qui baisse avec la distance au joueur."""
+    if not SON_ACTIF:
+        return
+    d = math.hypot(x - SANTA["x"], y - SANTA["y"])
+    v = vol * max(0.0, 1.0 - d / 1100.0)
+    if v > 0.03:
+        try:
+            ch = son_tir.play()
+            if ch is not None:
+                ch.set_volume(min(1.0, v * PARAMS["vol_effets"] / 10.0))
+        except Exception:
+            pass
+
+
+# ---------- musique de la mission : « We Wish You a Merry Christmas » en boucle, la playlist reprend à la sortie ----------
+def _sm_musique_debut():
+    global musique_lancee
+    if not MUSIQUE_ACTIVE:
+        return
+    try:
+        pygame.mixer.music.load(_asset("noel_mission_we_wish_you" + (".ogg" if IS_WEB else ".mp3")))
+        pygame.mixer.music.play(-1)
+        _NOEL["joue"] = False                            # la playlist de Noël est suspendue pendant la mission
+        musique_lancee = True
+        appliquer_audio()
+    except Exception as e:
+        print(f"⚠️ Musique de la mission : {e}")
+
+
+def _sm_musique_fin():
+    global musique_lancee
+    if not MUSIQUE_ACTIVE:
+        return
+    try:
+        musique_ambiance_charger()
+        if musique_lancee:
+            musique_demarrer()
+        appliquer_audio()
+    except Exception as e:
+        print(f"⚠️ Retour de la musique : {e}")
+
+
+# ---------- grille de déplacement (pour que les ennemis contournent les murs) ----------
+def _sm_nav_construire(z):
+    cols, rows = z["w"] // _SM_NC + 1, z["h"] // _SM_NC + 1
+    nav = bytearray(cols * rows)
+    for r in range(rows):
+        y = r * _SM_NC + _SM_NC // 2
+        for c in range(cols):
+            if not _sa_bloque(z, c * _SM_NC + _SM_NC // 2, y, 20):
+                nav[r * cols + c] = 1
+    return (cols, rows, nav)
+
+
+def _sm_atteignables(nav, x, y):
+    cols, rows, tab = nav
+    dep = int(y // _SM_NC) * cols + int(x // _SM_NC)
+    vu = bytearray(cols * rows)
+    if not tab[dep]:
+        return vu
+    vu[dep] = 1
+    pile = [dep]
+    while pile:
+        i = pile.pop()
+        c, r = i % cols, i // cols
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nc, nr = c + dc, r + dr
+            if 0 <= nc < cols and 0 <= nr < rows:
+                j = nr * cols + nc
+                if tab[j] and not vu[j]:
+                    vu[j] = 1
+                    pile.append(j)
+    return vu
+
+
+def _sm_flow(z, px, py):
+    """Distances (en cases) depuis le joueur, dans un rayon limité : les poursuivants suivent la pente."""
+    cols, rows, tab = SM["nav"]
+    c0, r0 = int(px // _SM_NC), int(py // _SM_NC)
+    if not (0 <= c0 < cols and 0 <= r0 < rows):
+        return {}
+    dep = r0 * cols + c0
+    if not tab[dep]:
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            nc, nr = c0 + dc, r0 + dr
+            if 0 <= nc < cols and 0 <= nr < rows and tab[nr * cols + nc]:
+                dep = nr * cols + nc
+                break
+        else:
+            return {}
+    dist = {dep: 0}
+    file = [dep]
+    k = 0
+    while k < len(file):
+        i = file[k]
+        k += 1
+        d = dist[i]
+        if d >= 30:
+            continue
+        c, r = i % cols, i // cols
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            nc, nr = c + dc, r + dr
+            if 0 <= nc < cols and 0 <= nr < rows:
+                j = nr * cols + nc
+                if j not in dist and tab[j]:
+                    if dc != 0 and dr != 0 and not (tab[r * cols + nc] and tab[nr * cols + c]):
+                        continue                              # pas de diagonale à travers un angle de mur
+                    dist[j] = d + 1
+                    file.append(j)
+    return dist
+
+
+def _sm_los(z, x0, y0, x1, y1):
+    d = math.hypot(x1 - x0, y1 - y0)
+    n = int(d // 40)
+    for i in range(1, n + 1):
+        t = i * 40.0 / d
+        if _sa_bloque(z, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 2):
+            return False
+    return True
+
+
+def _sm_angle_vers(a, cible, k):
+    diff = (cible - a + math.pi) % (2 * math.pi) - math.pi
+    return a + diff * min(1.0, k)
+
+
+# ---------- création des ennemis, des cadeaux ----------
+def _sm_point_libre(z, rng, c0, r0, c1, r1, atteignables, r=26, essais=80):
+    cols = SM["nav"][0]
+    for _ in range(essais):
+        x, y = rng.uniform(c0 * SA_T, c1 * SA_T), rng.uniform(r0 * SA_T, r1 * SA_T)
+        if not _sa_bloque(z, x, y, r) and atteignables[int(y // _SM_NC) * cols + int(x // _SM_NC)] and math.hypot(x - z["spawn"][0], y - z["spawn"][1]) > 950:
+            return (x, y)                                  # jamais trop près de l'entrée : le joueur a le temps de s'organiser
+    return None
+
+
+def _sm_route(z, rng, x, y, atteignables, n=3, portee=420):
+    """Itinéraire de patrouille : quelques points libres, chacun visible depuis le précédent."""
+    pts = [(x, y)]
+    cols = SM["nav"][0]
+    for _ in range(n - 1):
+        for _e in range(40):
+            a, d = rng.uniform(0, 6.283), rng.uniform(160, portee)
+            nx, ny = pts[-1][0] + math.cos(a) * d, pts[-1][1] + math.sin(a) * d
+            if 0 < nx < z["w"] and 0 < ny < z["h"] and not _sa_bloque(z, nx, ny, 26) and atteignables[int(ny // _SM_NC) * cols + int(nx // _SM_NC)] \
+                    and _sm_los(z, pts[-1][0], pts[-1][1], nx, ny):
+                pts.append((nx, ny))
+                break
+    if len(pts) < 2:
+        pts.append((x + 1.0, y))
+    return pts
+
+
+def _sm_ennemi(k, x, y, wp, i, skin=None):
+    T = _SM_TYPES[k]
+    return {"k": k, "x": float(x), "y": float(y), "a": random.uniform(0, 6.283), "pv": float(T["pv"]), "etat": "patrouille", "wp": wp, "iw": 0,
+            "cible": None, "t_etat": 0.0, "t_tir": random.uniform(0.3, 0.9), "t_vue": random.uniform(0, 0.15), "vu": False, "skin": skin, "id": i,
+            "phase": random.uniform(0, 6.283), "pause": 0.0, "stuck": 0.0, "t_perdu": 0.0, "mort": False, "sens": 1}
+
+
+def _sm_creer_ennemis(z, rng, atteignables):
+    T = SA_T
+    liste = []
+
+    def ajouter(k, c0, r0, c1, r1, skin=None, n=1, portee=420):
+        for _ in range(n):
+            p = _sm_point_libre(z, rng, c0, r0, c1, r1, atteignables, 28)
+            if p is None:
+                continue
+            liste.append(_sm_ennemi(k, p[0], p[1], _sm_route(z, rng, p[0], p[1], atteignables, 3 if k == "garde" else 4, portee), len(liste), skin))
+    # ----- le jardin (les gardes et les drones qui défendent la propriété)
+    for (c0, r0, c1, r1) in ((30, 48, 44, 58), (68, 48, 82, 58), (46, 44, 66, 49), (14, 44, 28, 56), (84, 44, 98, 56), (8, 33, 24, 41), (88, 33, 104, 41),
+                             (20, 55, 38, 62), (74, 55, 92, 62), (42, 40, 52, 44), (60, 40, 70, 44), (6, 20, 16, 34)):
+        ajouter("garde", c0, r0, c1, r1, "fantassin_polaire", 1, 460)
+    for (c0, r0, c1, r1) in ((24, 46, 40, 56), (72, 46, 88, 56), (48, 41, 64, 47), (6, 36, 18, 50), (94, 36, 106, 50), (50, 52, 62, 60)):
+        ajouter("drone", c0, r0, c1, r1, None, 1, 620)
+    # ----- la maison : un garde par pièce importante, des drones dans les couloirs
+    pieces = {p[0]: p for p in z["pieces"]}
+    for nom, skin in (("Grand hall", "mercenaire_rouge"), ("Salle à manger", "fantassin_polaire"), ("Salon de la cheminée", "fantassin_polaire"),
+                      ("Cuisine", "fantassin_polaire"), ("Salle de jeux", "mercenaire_rouge"), ("Gymnase", "fantassin_polaire"),
+                      ("Salle technique", "tireur_delite"), ("Bureau", "fantassin_polaire"), ("Chambre bleue", "fantassin_polaire"),
+                      ("Laboratoire", "tireur_delite"), ("Atelier des lutins", "fantassin_polaire"), ("Salle des jouets", "fantassin_polaire"),
+                      ("Antichambre", "mercenaire_rouge"), ("Salle de sécurité", "tireur_delite"), ("Grande galerie", "fantassin_polaire"),
+                      ("Salle des trophées", "mercenaire_rouge"), ("Petit salon", "fantassin_polaire")):
+        p = pieces.get(nom)
+        if p:
+            ajouter("garde", p[1] + 1, p[2] + 1, p[3] - 1, p[4] - 1, skin, 1, 300)
+    for nom, n in (("Couloir ouest", 1), ("Grand couloir", 2), ("Couloir est", 1)):
+        p = pieces.get(nom)
+        if p:
+            for _ in range(n):
+                y = (p[2] + p[4]) / 2.0
+                ajouter("drone", p[1] + 3, y - 0.8, p[3] - 3, y + 0.8, None, 1, 900)
+    p = pieces.get("Salle des cadeaux")                                    # le trésor est gardé par un garde d'élite
+    if p:
+        ajouter("garde", p[1] + 1, p[2] + 1, p[3] - 1, p[4] - 1, "commandant_dore", 1, 260)
+    return liste
+
+
+def _sm_creer_cadeaux(z, rng, atteignables):
+    liste = []
+    pieces = {p[0]: p for p in z["pieces"]}
+    for nom in SM_PIECES_CADEAUX:
+        p = pieces.get(nom)
+        if not p:
+            continue
+        pt = _sm_point_libre(z, rng, p[1] + 1, p[2] + 1, p[3] - 1, p[4] - 1, atteignables, 40, 200)
+        if pt:
+            liste.append({"x": pt[0], "y": pt[1], "pris": False, "salle": nom, "col": rng.choice(_SA_CADEAUX)})
+    return liste
+
+
+def santa_mission_zone(z):
+    """À l'entrée d'une zone : dans la propriété, on place les ennemis et les cadeaux ; dans le quartier, il n'y a personne."""
+    SM["ennemis"], SM["cadeaux"], SM["balles"], SM["balles_e"], SM["fx"], SM["flow"], SM["flow_cell"] = [], [], [], [], [], {}, None
+    if z["nom"] != "maison":
+        SM["nav"] = None
+        return
+    SM["nav"] = _sm_nav_construire(z)
+    rng = random.Random(2512)
+    atteignables = _sm_atteignables(SM["nav"], z["spawn"][0], z["spawn"][1])
+    if not SM.get("deja_cree"):
+        SM["ennemis_init"] = _sm_creer_ennemis(z, rng, atteignables)
+        SM["cadeaux_init"] = _sm_creer_cadeaux(z, rng, atteignables)
+        SM["deja_cree"] = True
+    SM["ennemis"] = SM["ennemis_init"]
+    SM["cadeaux"] = SM["cadeaux_init"]
+    SM["n_ennemis"] = len(SM["ennemis"])
+    _sm_msg("Trouve les %d cadeaux cachés dans la maison du Père Noël" % len(SM["cadeaux"]), 7.0)
+
+
+# ---------- intelligence des ennemis ----------
+def _sm_bouger(z, e, tx, ty, vit, dt, orienter=True):
+    dx, dy = tx - e["x"], ty - e["y"]
+    d = math.hypot(dx, dy)
+    if d < 2.0:
+        return False
+    k = min(vit * dt, d) / d
+    mx, my = dx * k, dy * k
+    r = _SM_TYPES[e["k"]]["r"] - 6
+    ok = False
+    if not _sa_bloque(z, e["x"] + mx, e["y"], r):
+        e["x"] += mx
+        ok = True
+    if not _sa_bloque(z, e["x"], e["y"] + my, r):
+        e["y"] += my
+        ok = True
+    if ok and orienter:
+        e["a"] = _sm_angle_vers(e["a"], math.atan2(dy, dx), 9.0 * dt)
+    return ok
+
+
+def _sm_vers_joueur(z, e, px, py, vit, dt):
+    """Poursuite : on suit la pente de la carte des distances (contourne les murs), sinon tout droit."""
+    flow = SM["flow"]
+    cols, rows, tab = SM["nav"]
+    c, r = int(e["x"] // _SM_NC), int(e["y"] // _SM_NC)
+    d0 = flow.get(r * cols + c)
+    if d0 is None or math.hypot(px - e["x"], py - e["y"]) < 140:
+        return _sm_bouger(z, e, px, py, vit, dt)
+    meilleur, bd = None, d0
+    for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        j = (r + dr) * cols + (c + dc)
+        dj = flow.get(j)
+        if dj is not None and dj < bd:
+            bd, meilleur = dj, (c + dc, r + dr)
+    if meilleur is None:
+        return _sm_bouger(z, e, px, py, vit, dt)
+    return _sm_bouger(z, e, meilleur[0] * _SM_NC + _SM_NC / 2.0, meilleur[1] * _SM_NC + _SM_NC / 2.0, vit, dt)
+
+
+def _sm_voit(z, e, px, py):
+    T = _SM_TYPES[e["k"]]
+    dx, dy = px - e["x"], py - e["y"]
+    d = math.hypot(dx, dy)
+    if d > T["vue"]:
+        return False
+    if d > 130:                                                      # tout près, on remarque le joueur même de dos
+        diff = abs((math.atan2(dy, dx) - e["a"] + math.pi) % (2 * math.pi) - math.pi)
+        if diff > T["demi"]:
+            return False
+    return _sm_los(z, e["x"], e["y"], px, py)
+
+
+def _sm_alerter(e, x, y, rayon=950.0):
+    """Un ennemi donne l'alerte : les autres, à portée, viennent vérifier."""
+    for o in SM["ennemis"]:
+        if o is e or o["mort"] or o["etat"] == "alerte":
+            continue
+        if math.hypot(o["x"] - e["x"], o["y"] - e["y"]) <= rayon:
+            o["etat"], o["cible"], o["t_etat"], o["stuck"] = "enquete", (x, y), 8.0, 0.0
+
+
+def _sm_bruit(x, y, rayon=820.0):
+    """Un coup de feu s'entend : les ennemis proches viennent voir d'où ça vient."""
+    for o in SM["ennemis"]:
+        if o["mort"] or o["etat"] == "alerte":
+            continue
+        if math.hypot(o["x"] - x, o["y"] - y) <= rayon:
+            o["etat"], o["cible"], o["t_etat"], o["stuck"] = "enquete", (x, y), 8.0, 0.0
+
+
+def _sm_reprendre_patrouille(z, e):
+    """Après une poursuite : nouvelle patrouille à partir de l'endroit où l'ennemi se trouve."""
+    rng = random.Random(int(e["x"]) * 31 + int(e["y"]))
+    if SM["nav"] is not None:
+        cols = SM["nav"][0]
+        att = bytearray(b"\x01") * (len(SM["nav"][2]))
+        e["wp"] = _sm_route(z, rng, e["x"], e["y"], att, 3 if e["k"] == "garde" else 4, 420 if e["k"] == "garde" else 620)
+    e["iw"], e["etat"], e["vu"], e["stuck"], e["pause"] = 0, "patrouille", False, 0.0, 0.0
+
+
+def _sm_tirer_ennemi(e, px, py):
+    T = _SM_TYPES[e["k"]]
+    a = math.atan2(py - e["y"], px - e["x"]) + random.uniform(-0.12, 0.12)
+    SM["balles_e"].append([e["x"] + math.cos(a) * 26, e["y"] + math.sin(a) * 26, math.cos(a) * T["vb"], math.sin(a) * T["vb"], 1.5, T["deg"]])
+    _sm_tir_son(e["x"], e["y"], 0.35)
+
+
+def _sm_ia(z, e, dt, px, py, joueur_vivant):
+    T = _SM_TYPES[e["k"]]
+    e["t_vue"] -= dt
+    if e["t_vue"] <= 0:
+        e["t_vue"] = 0.12 + random.random() * 0.06
+        e["vu"] = joueur_vivant and _sm_voit(z, e, px, py)
+        if e["vu"]:
+            if e["etat"] != "alerte":
+                _sm_alerter(e, px, py)
+            e["etat"], e["cible"], e["t_perdu"] = "alerte", (px, py), 0.0
+    et = e["etat"]
+    if et == "alerte":
+        d = math.hypot(px - e["x"], py - e["y"])
+        if e["vu"]:
+            e["a"] = _sm_angle_vers(e["a"], math.atan2(py - e["y"], px - e["x"]), 10.0 * dt)
+            if d > (250 if e["k"] == "garde" else 280):
+                _sm_vers_joueur(z, e, px, py, T["v_chasse"], dt)
+            else:                                                     # à bonne distance : on tourne autour pour viser
+                perp = e["a"] + 1.5708 * e["sens"]
+                if not _sm_bouger(z, e, e["x"] + math.cos(perp) * 40, e["y"] + math.sin(perp) * 40, T["v_chasse"] * 0.5, dt, False):
+                    e["sens"] = -e["sens"]
+            e["t_tir"] -= dt
+            if e["t_tir"] <= 0 and d < T["vue"] * 1.15:
+                e["t_tir"] = T["cad"] * random.uniform(0.85, 1.25)
+                _sm_tirer_ennemi(e, px, py)
+        else:
+            e["t_perdu"] += dt
+            if e["t_perdu"] < 6.0 and joueur_vivant:
+                if not _sm_vers_joueur(z, e, px, py, T["v_chasse"] * 0.9, dt):
+                    e["stuck"] += dt
+            else:
+                e["etat"], e["t_etat"] = "recherche", 3.0
+    elif et in ("enquete", "recherche"):
+        e["t_etat"] -= dt
+        if et == "enquete" and e["cible"] is not None:
+            bouge = _sm_bouger(z, e, e["cible"][0], e["cible"][1], T["v_chasse"] * 0.7, dt)
+            if not bouge or math.hypot(e["cible"][0] - e["x"], e["cible"][1] - e["y"]) < 40:
+                e["etat"], e["t_etat"] = "recherche", 3.0
+        else:
+            e["a"] += 1.6 * dt * e["sens"]                           # il regarde autour de lui
+            if e["t_etat"] <= 0:
+                _sm_reprendre_patrouille(z, e)
+    else:
+        if e["pause"] > 0:
+            e["pause"] -= dt
+            e["a"] += 0.9 * dt * math.sin(e["phase"] + _time.time() * 1.7)
+            return
+        wp = e["wp"][e["iw"] % len(e["wp"])]
+        if not _sm_bouger(z, e, wp[0], wp[1], T["v_pat"], dt):
+            e["stuck"] += dt
+        else:
+            e["stuck"] = 0.0
+        if math.hypot(wp[0] - e["x"], wp[1] - e["y"]) < 30:
+            e["iw"] += 1
+            e["pause"] = random.uniform(0.8, 2.0) if e["k"] == "garde" else 0.2
+        if e["stuck"] > 1.2:
+            _sm_reprendre_patrouille(z, e)
+
+
+# ---------- Père Noël ----------
+def _sm_reveiller_pere_noel(z):
+    SM["santa_reveille"], SM["nice"], SM["alerte"], SM["reveil_t"] = True, False, 30.0, _time.time()
+    _sm_msg("LE PÈRE NOËL S'EST RÉVEILLÉ ! TOUS LES GARDES SONT ALERTÉS !", 6.0)
+    _sm_jouer("alarme", 1.0)
+    for e in SM["ennemis"]:
+        if not e["mort"]:
+            e["etat"], e["cible"], e["t_perdu"], e["vu"] = "alerte", (SANTA["x"], SANTA["y"]), 0.0, False
+
+
+def _sm_santa_maj(z, dt):
+    sp = z.get("santa_pos")
+    if not sp:
+        return
+    SM["bruit"] = max(0.0, SM["bruit"] - 7.0 * dt)
+    if SM["santa_reveille"]:
+        return
+    if SM["bruit"] >= 100.0:
+        _sm_reveiller_pere_noel(z)
+        return
+    SM["ronfle_t"] -= dt
+    if SM["ronfle_t"] <= 0:
+        SM["ronfle_t"], SM["zz_t"] = 4.0, _time.time()
+        d = math.hypot(SANTA["x"] - sp[0], SANTA["y"] - sp[1])
+        _sm_jouer("ronflement", 0.9 * max(0.0, 1.0 - d / 1500.0))
+
+
+# ---------- tir du joueur, tirs ennemis, dégâts ----------
+def _sm_verrouiller(z):
+    x, y = SANTA["x"], SANTA["y"]
+    meilleur = None
+    for e in SM["ennemis"]:
+        if e["mort"]:
+            continue
+        d2 = (e["x"] - x) ** 2 + (e["y"] - y) ** 2
+        if d2 <= SM_LOCK ** 2 and (meilleur is None or d2 < meilleur[0]) and _sm_los(z, x, y, e["x"], e["y"]):
+            meilleur = (d2, e)
+    SM["lock"] = meilleur[1]["id"] if meilleur else None
+    return meilleur[1] if meilleur else None
+
+
+def _sm_mort_ennemi(e, now):
+    e["mort"] = True
+    SM["kills"] += 1
+    SM["fx"].append([e["x"], e["y"], now, (255, 170, 60), 46 if e["k"] == "drone" else 34])
+    if SON_ACTIF:
+        try:
+            ch = son_explosion.play()
+            if ch is not None:
+                ch.set_volume(0.5 * PARAMS["vol_effets"] / 10.0)
+        except Exception:
+            pass
+
+
+def _sm_joueur_mort(z, now):
+    SM["pv"], SM["mort_t"] = 0.0, now
+
+
+def _sm_reapparaitre(z):
+    SM["pv"], SM["mort_t"] = float(SM_PV), -9.0
+    SM["balles_e"], SM["balles"] = [], []
+    SANTA["x"], SANTA["y"] = z["spawn"]
+    for e in SM["ennemis"]:
+        if not e["mort"] and e["etat"] != "patrouille":
+            _sm_reprendre_patrouille(z, e)
+    SM["alerte"] = 0.0
+    _sm_msg("Tu as été repéré ! Retour à l'entrée de la propriété.", 4.0)
+
+
+def santa_mission_maj(z, dt, now):
+    """Tout ce qui vit dans la propriété : ennemis, tirs, cadeaux, Père Noël."""
+    px, py = SANTA["x"], SANTA["y"]
+    vivant = SM["mort_t"] < 0
+    # --- mort et retour à l'entrée
+    if not vivant:
+        if now - SM["mort_t"] > 2.6:
+            _sm_reapparaitre(z)
+        return
+    SM["alerte"] = max(0.0, SM["alerte"] - dt)
+    if now - SM["degat_t"] > 6.0 and SM["pv"] < SM_PV:                  # le joueur récupère doucement s'il n'est pas touché
+        SM["pv"] = min(float(SM_PV), SM["pv"] + 4.0 * dt)
+    # --- carte des distances pour les poursuivants (recalculée deux fois par seconde)
+    if SM["nav"] is not None and (now - SM["flow_t"] > 0.5) and any(e["etat"] == "alerte" and not e["mort"] for e in SM["ennemis"]):
+        SM["flow_t"] = now                                              # (seulement quand quelqu'un poursuit le joueur : sinon aucun calcul)
+        SM["flow"] = _sm_flow(z, px, py)
+    # --- ennemis proches : simulation complète ; lointains : au repos
+    for e in SM["ennemis"]:
+        if e["mort"]:
+            continue
+        if (e["x"] - px) ** 2 + (e["y"] - py) ** 2 < 2300.0 ** 2:
+            _sm_ia(z, e, dt, px, py, True)
+    _sm_santa_maj(z, dt)
+    # --- cadeaux
+    for g in SM["cadeaux"]:
+        if not g["pris"] and (g["x"] - px) ** 2 + (g["y"] - py) ** 2 < 46.0 ** 2:
+            g["pris"] = True
+            SM["nb_cadeaux"] += 1
+            SM["fx"].append([g["x"], g["y"], now, (255, 220, 110), 50])
+            _sm_jouer("cadeau", 0.9)
+            if SM["nb_cadeaux"] >= len(SM["cadeaux"]):
+                SM["tous"] = True
+                _sm_msg("Tous les cadeaux sont récupérés ! Retourne à la grille de la propriété.", 7.0)
+            else:
+                _sm_msg("Cadeau récupéré (%s) : %d / %d" % (g["salle"], SM["nb_cadeaux"], len(SM["cadeaux"])), 4.0)
+    # --- tir du joueur
+    SM["t_tir"] -= dt
+    ang = SM["aim_ang"] if SM["aim_utilise"] else math.atan2(SM["diry"], SM["dirx"])
+    verrou = _sm_verrouiller(z) if (SM["viser"]) else None
+    if verrou is not None:
+        t = min(0.6, math.hypot(verrou["x"] - px, verrou["y"] - py) / SM_V_BALLE)
+        ang = math.atan2(verrou["y"] - py, verrou["x"] - px)
+    elif not SM["viser"]:
+        SM["lock"] = None
+    SM["ang"] = ang
+    SANTA["face"] = 1 if math.cos(ang) >= 0 else 0
+    veut = (SM["tir"] or (IN["src"] in ("pad", "key") and _in_tir()))
+    if veut and SM["t_tir"] <= 0:
+        SM["t_tir"] = SM_CADENCE
+        a = ang + random.uniform(-0.012, 0.012) if SM["viser"] else ang + random.uniform(-0.07, 0.07)
+        SM["balles"].append([px + math.cos(a) * 26, py + math.sin(a) * 26, math.cos(a) * SM_V_BALLE, math.sin(a) * SM_V_BALLE, SM_PORTEE / SM_V_BALLE])
+        try:
+            if SON_ACTIF:
+                son_tir.play()
+        except Exception:
+            pass
+        _sm_bruit(px, py)
+        sp = z.get("santa_pos")
+        if sp and not SM["santa_reveille"] and math.hypot(px - sp[0], py - sp[1]) < 700:
+            SM["bruit"] += 18.0                                           # un coup de feu près du lit : le Père Noël s'agite
+    # --- avancée des tirs du joueur
+    restantes = []
+    for b in SM["balles"]:
+        b[4] -= dt
+        if b[4] <= 0:
+            continue
+        n = int(SM_V_BALLE * dt / 14.0) + 1
+        sx_, sy_ = b[2] * dt / n, b[3] * dt / n
+        fini = False
+        for _ in range(n):
+            b[0] += sx_
+            b[1] += sy_
+            if _sa_bloque(z, b[0], b[1], 2):
+                SM["fx"].append([b[0], b[1], now, (255, 220, 120), 14])
+                fini = True
+                break
+            for e in SM["ennemis"]:
+                if e["mort"]:
+                    continue
+                if (b[0] - e["x"]) ** 2 + (b[1] - e["y"]) ** 2 < (_SM_TYPES[e["k"]]["r"] + 4) ** 2:
+                    SM["fx"].append([b[0], b[1], now, ROUGE_ALERTE, 18])
+                    e["pv"] -= SM_DEGATS
+                    if e["etat"] != "alerte":
+                        e["etat"], e["cible"], e["t_perdu"] = "alerte", (px, py), 0.0
+                        _sm_alerter(e, px, py)
+                    if e["pv"] <= 0:
+                        _sm_mort_ennemi(e, now)
+                    fini = True
+                    break
+            if fini:
+                break
+        if not fini:
+            restantes.append(b)
+    SM["balles"] = restantes
+    # --- tirs ennemis
+    restantes = []
+    for b in SM["balles_e"]:
+        b[4] -= dt
+        if b[4] <= 0:
+            continue
+        n = int(math.hypot(b[2], b[3]) * dt / 14.0) + 1
+        sx_, sy_ = b[2] * dt / n, b[3] * dt / n
+        fini = False
+        for _ in range(n):
+            b[0] += sx_
+            b[1] += sy_
+            if _sa_bloque(z, b[0], b[1], 2):
+                SM["fx"].append([b[0], b[1], now, (255, 150, 90), 12])
+                fini = True
+                break
+            if (b[0] - px) ** 2 + (b[1] - py) ** 2 < 22.0 ** 2:
+                SM["pv"] -= b[5]
+                SM["degat_t"] = now
+                SM["fx"].append([b[0], b[1], now, ROUGE_ALERTE, 20])
+                if SM["pv"] <= 0:
+                    _sm_joueur_mort(z, now)
+                fini = True
+                break
+        if not fini:
+            restantes.append(b)
+    SM["balles_e"] = restantes
+    SM["fx"] = [f for f in SM["fx"] if now - f[2] < 0.5]
+
+
+# ---------- commandes tactiles de la mission (stick de visée à droite, VISER en haut à gauche, TIR en haut à droite) ----------
+def _sm_placer_aim(x, y):
+    aim = _arene_geo()[0]
+    vx, vy = x - aim[0], y - aim[1]
+    dist = math.hypot(vx, vy)
+    if dist > JOY_RAYON_SOCLE:
+        vx, vy = vx / dist * JOY_RAYON_SOCLE, vy / dist * JOY_RAYON_SOCLE
+    SM["aim_kx"], SM["aim_ky"] = vx, vy
+    if dist > 12:
+        SM["aim_ang"], SM["aim_utilise"] = math.atan2(vy, vx), True
+
+
+def santa_evenement(event):
+    if not SM or SANTA["zone"] != "maison":
+        return
+    if event.type not in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+        return
+    x, y = event.x * LARGEUR, event.y * HAUTEUR
+    fid = event.finger_id
+    aim, viser, tir = _arene_geo()
+    if event.type == pygame.FINGERDOWN:
+        if SM["id_tir"] is None and math.hypot(x - tir[0], y - tir[1]) <= _AR_RBTN + 28:
+            SM["id_tir"], SM["tir"] = fid, True
+        elif SM["id_viser"] is None and math.hypot(x - viser[0], y - viser[1]) <= _AR_RBTN + 28:
+            SM["id_viser"], SM["viser"] = fid, True
+        elif SM["id_aim"] is None and math.hypot(x - aim[0], y - aim[1]) <= JOY_RAYON_SOCLE + 45:
+            SM["id_aim"], SM["aim_actif"] = fid, True
+            _sm_placer_aim(x, y)
+    elif event.type == pygame.FINGERMOTION:
+        if fid == SM["id_aim"]:
+            _sm_placer_aim(x, y)
+    else:
+        if fid == SM["id_tir"]:
+            SM["id_tir"], SM["tir"] = None, False
+        if fid == SM["id_viser"]:
+            SM["id_viser"], SM["viser"] = None, False
+        if fid == SM["id_aim"]:
+            SM["id_aim"], SM["aim_actif"], SM["aim_kx"], SM["aim_ky"] = None, False, 0.0, 0.0
+
+
+# ---------- affichage de la mission ----------
+def _sm_hors_ecran(sx, sy, marge=120):
+    return sx < -marge or sx > LARGEUR + marge or sy < -marge or sy > HAUTEUR + marge
+
+
+def _sm_dessiner_cadeau(g, ox, oy, now):
+    sx, sy = int(g["x"] + ox), int(g["y"] + oy)
+    if _sm_hors_ecran(sx, sy):
+        return
+    bob = int(math.sin(now * 3.0 + g["x"]) * 3)
+    ecran.blit(_glow((130, 96, 24), 80), (sx - 80, sy - 80), special_flags=pygame.BLEND_RGB_ADD)
+    pygame.draw.ellipse(ecran, (6, 8, 16), (sx - 18, sy + 10, 36, 12))
+    y0 = sy - 14 + bob
+    pygame.draw.rect(ecran, g["col"], (sx - 18, y0, 36, 28), 0, border_radius=3)
+    pygame.draw.rect(ecran, (255, 214, 90), (sx - 3, y0, 6, 28))
+    pygame.draw.rect(ecran, (255, 214, 90), (sx - 18, y0 + 11, 36, 6))
+    pygame.draw.circle(ecran, (255, 214, 90), (sx - 6, y0 - 3), 5)
+    pygame.draw.circle(ecran, (255, 214, 90), (sx + 6, y0 - 3), 5)
+    if int(now * 3 + g["y"]) % 3 == 0:                                      # petit scintillement
+        pygame.draw.line(ecran, (255, 255, 220), (sx + 20, y0 - 8), (sx + 20, y0 + 2), 2)
+        pygame.draw.line(ecran, (255, 255, 220), (sx + 15, y0 - 3), (sx + 25, y0 - 3), 2)
+
+
+def _sm_dessiner_cone(e, ox, oy):
+    T = _SM_TYPES[e["k"]]
+    sx, sy = int(e["x"] + ox), int(e["y"] + oy)
+    et = e["etat"]
+    col = (255, 70, 70) if et == "alerte" else ((255, 170, 60) if et in ("enquete", "recherche") else (255, 232, 130))
+    R = T["vue"] * 0.92
+    a0, a1 = e["a"] - T["demi"], e["a"] + T["demi"]
+    p0 = (sx + math.cos(a0) * R, sy + math.sin(a0) * R)
+    p1 = (sx + math.cos(a1) * R, sy + math.sin(a1) * R)
+    pygame.draw.line(ecran, col, (sx, sy), (int(p0[0]), int(p0[1])), 2)
+    pygame.draw.line(ecran, col, (sx, sy), (int(p1[0]), int(p1[1])), 2)
+    pts = [(int(sx + math.cos(a0 + (a1 - a0) * i / 6.0) * R), int(sy + math.sin(a0 + (a1 - a0) * i / 6.0) * R)) for i in range(7)]
+    pygame.draw.lines(ecran, col, False, pts, 2)
+    ecran.blit(_glow((70, 20, 20) if et == "alerte" else (64, 58, 22), 120), (int(sx + math.cos(e["a"]) * R * 0.55) - 120, int(sy + math.sin(e["a"]) * R * 0.55) - 120),
+               special_flags=pygame.BLEND_RGB_ADD)
+
+
+def _sm_dessiner_drone(e, sx, sy, now):
+    alerte = e["etat"] == "alerte"
+    hov = int(math.sin(now * 5.0 + e["phase"]) * 3)
+    dessiner_halo(sx, sy + hov, 44, ROUGE_ALERTE if alerte else CYAN_NEON, 0.35)
+    pygame.draw.ellipse(ecran, (4, 6, 14), (sx - 18, sy + 22, 36, 10))
+    y = sy + hov
+    for k in range(4):
+        a = 0.785 + k * 1.5708
+        rx, ry = int(sx + math.cos(a) * 21), int(y + math.sin(a) * 21)
+        pygame.draw.line(ecran, (60, 70, 84), (sx, y), (rx, ry), 3)
+        pygame.draw.circle(ecran, (40, 48, 62), (rx, ry), 9)
+        ang = now * 30.0 + k
+        pygame.draw.line(ecran, (170, 190, 210), (int(rx - math.cos(ang) * 9), int(ry - math.sin(ang) * 9)), (int(rx + math.cos(ang) * 9), int(ry + math.sin(ang) * 9)), 2)
+    pygame.draw.circle(ecran, (30, 38, 50), (sx, y), 14)
+    pygame.draw.circle(ecran, (96, 110, 130), (sx, y), 14, 2)
+    pygame.draw.circle(ecran, (255, 60, 60) if alerte else (0, 235, 255), (int(sx + math.cos(e["a"]) * 6), int(y + math.sin(e["a"]) * 6)), 5)
+
+
+def _sm_dessiner_garde(e, sx, sy):
+    alerte = e["etat"] == "alerte"
+    col = ROUGE_ALERTE if alerte else ((255, 170, 60) if e["etat"] in ("enquete", "recherche") else (255, 220, 100))
+    dessiner_halo(sx, sy, 42, col, 0.35)
+    pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 18, sy + 8, 36, 14))
+    if MODE_GRAPHIQUE == "REALISTE":
+        spr = _mp_sprites(e["skin"] or "")
+        img = spr[0] if math.cos(e["a"]) >= 0 else spr[1]
+        ecran.blit(img, (sx - img.get_width() // 2, sy - img.get_height() // 2))
+    else:
+        pygame.draw.rect(ecran, col, (sx - 16, sy - 16, 32, 32))
+
+
+def santa_mission_dessiner(z, cam_x, cam_y, now):
+    ox, oy = -cam_x, -cam_y
+    for g in SM["cadeaux"]:
+        if not g["pris"]:
+            _sm_dessiner_cadeau(g, ox, oy, now)
+    # Père Noël : « Zzz » qui montent à chaque ronflement ; réveillé : bulle d'alerte
+    sp = z.get("santa_pos")
+    if sp:
+        sx, sy = int(sp[0] + ox), int(sp[1] + oy)
+        if not _sm_hors_ecran(sx, sy, 260):
+            if not SM["santa_reveille"]:
+                age = now - SM["zz_t"]
+                if 0 <= age < 2.4:
+                    for k, (lettre, taille) in enumerate((("z", 30), ("Z", 40), ("Z", 54))):
+                        t0 = age - k * 0.35
+                        if t0 < 0:
+                            continue
+                        img = _SM_ZZZ.get(taille)
+                        if img is None:
+                            img = _SM_ZZZ[taille] = pygame.font.SysFont(None, taille).render(lettre, True, (200, 222, 255))
+                        ecran.blit(img, (sx + 120 + int(t0 * 18) + k * 10, sy - 90 - int(t0 * 38)))
+            else:
+                age = now - SM["reveil_t"]
+                if age < 6.0:
+                    img = _SA_HUD.get("hohoho")
+                    if img is None:
+                        img = _SA_HUD["hohoho"] = police_jeu.render("HO HO HO ?!", True, (255, 80, 80))
+                    pygame.draw.rect(ecran, (255, 255, 255), (sx - img.get_width() // 2 - 10, sy - 130, img.get_width() + 20, img.get_height() + 12), 0, border_radius=10)
+                    ecran.blit(img, (sx - img.get_width() // 2, sy - 124))
+    # ennemis : champ de vision, puis corps
+    proches = [e for e in SM["ennemis"] if not e["mort"] and not _sm_hors_ecran(int(e["x"] + ox), int(e["y"] + oy), 520)]
+    for e in proches:
+        _sm_dessiner_cone(e, ox, oy)
+    for e in proches:
+        sx, sy = int(e["x"] + ox), int(e["y"] + oy)
+        if e["k"] == "drone":
+            _sm_dessiner_drone(e, sx, sy, now)
+        else:
+            _sm_dessiner_garde(e, sx, sy)
+        if e["pv"] < _SM_TYPES[e["k"]]["pv"]:
+            h = max(0.0, e["pv"] / _SM_TYPES[e["k"]]["pv"])
+            pygame.draw.rect(ecran, (40, 10, 14), (sx - 22, sy - 44, 44, 5))
+            pygame.draw.rect(ecran, (60, 220, 90) if h > 0.4 else ROUGE_ALERTE, (sx - 22, sy - 44, int(44 * h), 5))
+        sig = "!" if e["etat"] == "alerte" else ("?" if e["etat"] in ("enquete", "recherche") else "")
+        if sig:
+            img = _SA_HUD.get(("sig", sig))
+            if img is None:
+                img = _SA_HUD[("sig", sig)] = police_jeu.render(sig, True, ROUGE_ALERTE if sig == "!" else JAUNE_CYBER)
+            ecran.blit(img, (sx - img.get_width() // 2, sy - 74))
+    # tirs et impacts
+    for b in SM["balles"]:
+        bx, by = int(b[0] + ox), int(b[1] + oy)
+        if not _sm_hors_ecran(bx, by, 40):
+            pygame.draw.line(ecran, (255, 236, 150), (bx, by), (int(bx - b[2] * 0.022), int(by - b[3] * 0.022)), 3)
+    for b in SM["balles_e"]:
+        bx, by = int(b[0] + ox), int(b[1] + oy)
+        if not _sm_hors_ecran(bx, by, 40):
+            ecran.blit(_glow((140, 50, 20), 36), (bx - 36, by - 36), special_flags=pygame.BLEND_RGB_ADD)
+            pygame.draw.circle(ecran, (255, 140, 70), (bx, by), 5)
+    for f in SM["fx"]:
+        age = (now - f[2]) / 0.5
+        fx_, fy_ = int(f[0] + ox), int(f[1] + oy)
+        if not _sm_hors_ecran(fx_, fy_, 80):
+            pygame.draw.circle(ecran, melange(f[3], (0, 0, 0), min(1.0, age)), (fx_, fy_), max(2, int(f[4] * (0.35 + age))), 3)
+
+
+def _sm_dessiner_commandes():
+    aim, viser, tir = _arene_geo()
+    ecran.blit(SURF_SOCLE_JOY, (aim[0] - JOY_RAYON_SOCLE - 6, aim[1] - JOY_RAYON_SOCLE - 6))
+    DRAW.circle(ecran, ROUGE_ALERTE, aim, JOY_RAYON_SOCLE, 4)
+    kx, ky = int(aim[0] + SM["aim_kx"]), int(aim[1] + SM["aim_ky"])
+    DRAW.circle(ecran, (170, 30, 40), (kx, ky), JOY_RAYON_MANETTE)
+    DRAW.circle(ecran, (255, 120, 120), (kx, ky), max(2, JOY_RAYON_MANETTE - 4))
+    for pos, lab, col, actif in ((viser, "AUTO" if SM["lock"] is not None else "VISER", (0, 170, 255), SM["viser"]), (tir, "TIR", ROUGE_ALERTE, SM["tir"])):
+        if actif:
+            DRAW.circle(ecran, (col[0] // 2, col[1] // 2, col[2] // 2), pos, _AR_RBTN)
+        DRAW.circle(ecran, col, pos, _AR_RBTN, 4)
+        t = _sa_hud_texte(("btn", lab), police_petite, lab, BLANC_NEON)
+        ecran.blit(t, (pos[0] - t.get_width() // 2, pos[1] - t.get_height() // 2))
+
+
+def santa_mission_hud(z, now):
+    """Vie, cadeaux, objectif, messages, sommeil du Père Noël, alerte."""
+    cx = LARGEUR // 2
+    maison = z["nom"] == "maison"
+    if maison:
+        pv = max(0.0, SM["pv"]) / SM_PV
+        pygame.draw.rect(ecran, (14, 18, 36), (cx - 150, 90, 300, 22), 0, border_radius=8)
+        if pv > 0.02:
+            pygame.draw.rect(ecran, (60, 220, 90) if pv > 0.4 else ROUGE_ALERTE, (cx - 146, 94, max(4, int(292 * pv)), 14), 0, border_radius=6)
+        pygame.draw.rect(ecran, BLANC_NEON, (cx - 150, 90, 300, 22), 2, border_radius=8)
+        n = SM["nb_cadeaux"]
+        tot = max(1, len(SM["cadeaux"]))
+        t = _sa_hud_texte(("cad", n, tot), police_jeu, "CADEAUX  %d / %d" % (n, tot), JAUNE_CYBER)
+        ecran.blit(t, (cx - t.get_width() // 2, 118))
+        if SM["kills"]:
+            k = _sa_hud_texte(("kills", SM["kills"]), police_petite, "ENNEMIS ÉLIMINÉS : %d" % SM["kills"], BLANC_NEON)
+            ecran.blit(k, (cx - k.get_width() // 2, 150))
+    obj = ("Rejoins la propriété du Père Noël (portail à l'est)" if not maison else
+           ("Tous les cadeaux sont à toi : retourne à la grille" if SM["tous"] else "Trouve les cadeaux cachés dans les pièces de la maison"))
+    o = _sa_hud_texte(("obj", obj), police_petite, obj, BLANC_NEON)
+    ecran.blit(o, (cx - o.get_width() // 2, 62))
+    if now - SM["msg_t"] < SM.get("msg_d", 5.0) and SM["msg"]:
+        m = _sa_hud_texte(("msg", SM["msg"]), police_jeu, SM["msg"], BLANC_NEON)
+        r = pygame.Rect(cx - m.get_width() // 2 - 20, HAUTEUR - 160, m.get_width() + 40, m.get_height() + 22)
+        pygame.draw.rect(ecran, (14, 18, 36), r, 0, border_radius=14)
+        pygame.draw.rect(ecran, JAUNE_CYBER, r, 2, border_radius=14)
+        ecran.blit(m, (r.x + 20, r.y + 11))
+    if not maison:
+        return
+    sp = z.get("santa_pos")
+    if sp and not SM["santa_reveille"] and (SM["bruit"] > 4 or math.hypot(SANTA["x"] - sp[0], SANTA["y"] - sp[1]) < 700):
+        pygame.draw.rect(ecran, (14, 18, 36), (cx - 110, HAUTEUR - 56, 220, 14), 0, border_radius=6)
+        pygame.draw.rect(ecran, (255, 190, 60) if SM["bruit"] < 70 else ROUGE_ALERTE, (cx - 108, HAUTEUR - 54, max(4, int(216 * min(1.0, SM["bruit"] / 100.0))), 10), 0, border_radius=5)
+        s = _sa_hud_texte("sommeil", police_petite, "SOMMEIL DU PÈRE NOËL", BLANC_NEON)
+        ecran.blit(s, (cx - s.get_width() // 2, HAUTEUR - 80))
+    if SM["alerte"] > 0 and int(now * 4) % 2 == 0:
+        a = _sa_hud_texte("alerte", police_jeu, "ALERTE !", ROUGE_ALERTE)
+        ecran.blit(a, (cx - a.get_width() // 2, 180))
+        pygame.draw.rect(ecran, ROUGE_ALERTE, (0, 0, LARGEUR, HAUTEUR), 6)
+    if now - SM["degat_t"] < 0.22:
+        ecran.fill((70, 0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    if SM["mort_t"] >= 0:
+        ecran.fill((90, 0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        d = _sa_hud_texte("mort", police_jeu, "ÉLIMINÉ — retour à l'entrée de la propriété...", BLANC_NEON)
+        ecran.blit(d, (cx - d.get_width() // 2, HAUTEUR // 2 - 20))
+    _sm_dessiner_commandes()
+
+
 def jouer_santa():
     z = _SA_ZONES.get(SANTA["zone"])
     if z is None or (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
         parc_liberer()
         lancer_transition(("etat", ETAT_MENU))
         return
+    now = _time.time()
+    dt = min(0.05, max(0.001, clock.get_time() / 1000.0))
+    maison = z["nom"] == "maison"
+    vivant = SM.get("mort_t", -9.0) < 0
     # le déplacement suit le TEMPS (et non le nombre d'images) : même vitesse à 30 ou à 60 images par seconde
     f = min(2.6, max(0.5, clock.get_time() / 16.667))
     dx = dy = 0.0
     vit = joueur_vitesse * _facteur_vitesse() * SANTA_VITESSE * f
-    if joystick_actif:
+    if joystick_actif and vivant:
         vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
         dist = math.hypot(vx, vy)
         if dist > CTRL["dz"]:
@@ -2972,13 +3846,16 @@ def jouer_santa():
                 SANTA["face"] = 0
             elif vx > 15:
                 SANTA["face"] = 1
-    im = _in_deplacement()
+    im = _in_deplacement() if vivant else None
     if im is not None:
         dx, dy = im[0] * vit, im[1] * vit
         if im[0] < -0.2:
             SANTA["face"] = 0
         elif im[0] > 0.2:
             SANTA["face"] = 1
+    if maison and (dx or dy):
+        h = math.hypot(dx, dy)
+        SM["dirx"], SM["diry"] = dx / h, dy / h
     n = max(1, int(math.ceil(max(abs(dx), abs(dy)) / 7.0)))           # petits pas : on ne traverse jamais un mur, même si une image est longue
     px_, py_ = dx / n, dy / n
     for _ in range(n):
@@ -2987,13 +3864,15 @@ def jouer_santa():
         if py_ != 0 and not _sa_bloque(z, SANTA["x"], SANTA["y"] + py_):
             SANTA["y"] += py_
     # portails (quartier <-> propriété)
-    if not TRANS["actif"] and _time.time() > SANTA["cd"]:
+    if vivant and not TRANS["actif"] and now > SANTA["cd"]:
         for so in z["sorties"]:
             a, b, c, d = so["rect"]
             if a <= SANTA["x"] <= c and b <= SANTA["y"] <= d:
-                SANTA["cd"] = _time.time() + 6.0
+                SANTA["cd"] = now + 6.0
                 lancer_transition(("santa_zone", so["vers"], so["arrivee"]))
                 break
+    if maison:
+        santa_mission_maj(z, dt, now)                                   # ennemis, tirs, cadeaux, Père Noël
     cam_x = int(min(max(SANTA["x"] - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR)))
     cam_y = int(min(max(SANTA["y"] - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR)))
     _sa_gerer(z, cam_x, cam_y)
@@ -3004,6 +3883,8 @@ def jouer_santa():
                 ecran.blit(surf, (a * SA_CH - cam_x, b * SA_CH - cam_y))
             else:
                 ecran.fill(z["fond"], (a * SA_CH - cam_x, b * SA_CH - cam_y, SA_CH, SA_CH))
+    if maison:
+        santa_mission_dessiner(z, cam_x, cam_y, now)                    # cadeaux, Père Noël, ennemis, tirs
     sx, sy = int(SANTA["x"] - cam_x), int(SANTA["y"] - cam_y)
     pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 18, sy + 8, 36, 14))
     if MODE_GRAPHIQUE == "REALISTE":
@@ -3013,7 +3894,6 @@ def jouer_santa():
         pygame.draw.rect(ecran, VERT_FLUO, (sx - 16, sy - 16, 32, 32))
     # neige qui tombe (seulement dehors)
     if _sa_dehors(z, SANTA["x"], SANTA["y"]):
-        dt = min(0.07, clock.get_time() / 1000.0)
         for fl in SANTA["neige"]:
             fl[1] += fl[2] * dt
             fl[0] += fl[3] * dt
@@ -3033,14 +3913,17 @@ def jouer_santa():
     ph = int(pw * z["h"] / z["w"])
     mx0 = 24 if rect_bouton_pause.centerx > LARGEUR // 2 else LARGEUR - pw - 24
     ecran.blit(_sa_minicarte(z, pw, ph), (mx0, 24))
-    pygame.draw.circle(ecran, ROUGE_ALERTE, (int(mx0 + SANTA["x"] * pw / z["w"]), int(24 + SANTA["y"] * ph / z["h"])), 4)
+    if maison:                                                          # le plan montre les ennemis proches (points rouges)
+        for e in SM["ennemis"]:
+            if not e["mort"] and (e["x"] - SANTA["x"]) ** 2 + (e["y"] - SANTA["y"]) ** 2 < 1500.0 ** 2:
+                pygame.draw.circle(ecran, ROUGE_ALERTE if e["etat"] == "alerte" else (255, 150, 60), (int(mx0 + e["x"] * pw / z["w"]), int(24 + e["y"] * ph / z["h"])), 2)
+    pygame.draw.circle(ecran, VERT_FLUO, (int(mx0 + SANTA["x"] * pw / z["w"]), int(24 + SANTA["y"] * ph / z["h"])), 4)
     ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
     DRAW.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
     DRAW.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
     DRAW.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
     bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
-    info = _sa_hud_texte("info", police_petite, "ENVIRONNEMENT DE TEST  •  la mission arrive bientôt", BLANC_NEON)
-    ecran.blit(info, (LARGEUR // 2 - info.get_width() // 2, HAUTEUR - 36))
+    santa_mission_hud(z, now)
 
 
 # ---------- icône du menu (visible dès maintenant ; verrouillée avant le 25 décembre) ----------
@@ -5007,7 +5890,7 @@ def chemin_donnees(nom):
 # ==================== PROTECTION DU JEU (dissuasion) ====================
 # Empreinte du code officiel : calculée à la livraison. Si main.py est modifié, le jeu affiche « VERSION MODIFIÉE ».
 # (Tu modifies toi-même le code ? Lance le jeu, copie « Empreinte actuelle » affichée dans la console, colle-la ci-dessous.)
-EMPREINTE_OFFICIELLE = "9b1ca4e85d40407686a39367f75c9108fc8e9080c9ebd5ba9963b343187910fb"
+EMPREINTE_OFFICIELLE = "c79e1b1c7af5c2f00588b0c5968da1b828b906f6ab74117568790cadd961bd90"
 
 
 def _empreinte_du_fichier():
@@ -11600,6 +12483,8 @@ async def main():
                 continue
             if etat_actuel == ETAT_PARC and ARENE["actif"]:
                 arene_evenement(event)
+            elif etat_actuel == ETAT_PARC and SANTA["actif"]:
+                santa_evenement(event)
             if event.type == pygame.FINGERDOWN:
                 IN["src"] = "touch"
                 IN["t_doigt"] = pygame.time.get_ticks()
