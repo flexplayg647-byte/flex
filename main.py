@@ -2500,6 +2500,7 @@ def _sa_build_maison():
     portes = [(_SA_CB[b], _SA_RB[j] + 1 + k, 1, 2) for (b, j, k) in _SA_PORTES_V]
     portes += [(_SA_CB[i] + 1 + k, _SA_RB[m], 2, 1) for (m, i, k) in _SA_PORTES_H]
     portes.append((_SA_CB[3] + 4, _SA_RB[5], 4, 1))                     # la grande porte d'entrée
+    portes.append((_SA_CB[7], _SA_RB[2] + 2, 1, 2))                     # la porte de secours (fermée jusqu'au dernier cadeau)
     for (c0, r0, w, h) in portes:
         for r in range(r0, r0 + h):
             for c in range(c0, c0 + w):
@@ -2525,6 +2526,16 @@ def _sa_build_maison():
                 c = c2
             else:
                 c += 1
+    # ----- fin de la mission : porte de secours et traîneau garé dans le jardin est -----
+    dc, dr = _SA_CB[7], _SA_RB[2] + 2
+    z["porte_secours"] = {"rect": (dc * T, dr * T, (dc + 1) * T, (dr + 2) * T), "ouverte": False}
+    z["rects"].append(z["porte_secours"]["rect"])
+    trx, try_ = 99.0 * T, 20.2 * T
+    z["traineau"] = {"x": trx, "y": try_, "zone": (trx - 90, try_ - 60, trx + 470, try_ + 260)}
+    _sa_solide_r(z, trx + 30, try_ + 112, 300, 96)
+    for (rx_, ry_) in ((trx + 400, try_ + 160), (trx + 520, try_ + 150)):
+        _sa_solide_c(z, rx_, ry_, 34)
+    z["respawn_fuite"] = (92.5 * T, 23.5 * T)
     # ----- le grand jardin gardé -----
     gx0, gx1, gy0, gy1 = 3 * T, 109 * T, 2 * T, 64 * T
     _sa_r(z, _L_SOL2, (84, 78, 96), 54 * T, 39 * T, 4 * T, 25 * T)
@@ -2583,7 +2594,7 @@ def _sa_build_maison():
     _sa_c(z, _L_HAUT, (30, 110, 56), 56 * T, gy1 - 40, 22, 4)
     _sa_c(z, _L_HAUT, (220, 40, 50), 56 * T, gy1 - 22, 7)
     # ----- arbres du jardin et de la forêt autour -----
-    inter = [(18 * T, 7 * T, 95 * T, 39 * T), (53 * T, 39 * T, 59 * T, H), (46 * T, 43 * T, 66 * T, 61 * T), (4 * T, 9 * T, 17 * T, 34 * T), (96 * T, 9 * T, 108 * T, 34 * T)]
+    inter = [(94.2 * T, 18.5 * T, 108 * T, 25 * T), (18 * T, 7 * T, 95 * T, 39 * T), (53 * T, 39 * T, 59 * T, H), (46 * T, 43 * T, 66 * T, 61 * T), (4 * T, 9 * T, 17 * T, 34 * T), (96 * T, 9 * T, 108 * T, 34 * T)]
     for (c, r, w, h) in haies:
         inter.append((c * T, r * T, (c + w) * T, (r + h) * T))
     for (c, r) in tours:
@@ -2978,7 +2989,8 @@ def santa_mission_reset():
     SM.update(pv=float(SM_PV), mort_t=-9.0, tir=False, viser=False, id_tir=None, id_viser=None, id_aim=None, aim_actif=False, aim_kx=0.0, aim_ky=0.0,
               aim_ang=0.0, aim_utilise=False, dirx=1.0, diry=0.0, t_tir=0.0, balles=[], balles_e=[], fx=[], ennemis=[], cadeaux=[], nb_cadeaux=0,
               kills=0, flow={}, flow_t=-9.0, flow_cell=None, degat_t=-9.0, alerte=0.0, bruit=0.0, santa_reveille=False, ronfle_t=1.0, zz_t=-9.0,
-              reveil_t=-9.0, lock=None, msg="", msg_t=-9.0, nav=None, nice=True, tous=False, t_alarme=-9.0, n_ennemis=0)
+              reveil_t=-9.0, lock=None, msg="", msg_t=-9.0, nav=None, nice=True, tous=False, t_alarme=-9.0, n_ennemis=0,
+              phase="fouille", shake_t=-9.0, flash_t=-9.0, cine=None, fin=None, confirm=False, t_debut=None, cam=(0, 0), t_tr=-9.0)
 
 
 def _sm_msg(txt, duree=5.0):
@@ -3240,7 +3252,10 @@ def santa_mission_zone(z):
     SM["ennemis"] = SM["ennemis_init"]
     SM["cadeaux"] = SM["cadeaux_init"]
     SM["n_ennemis"] = len(SM["ennemis"])
-    _sm_msg("Trouve les %d cadeaux cachés dans la maison du Père Noël" % len(SM["cadeaux"]), 7.0)
+    if SM["t_debut"] is None:
+        SM["t_debut"] = _time.time()
+    if SM["phase"] == "fouille":
+        _sm_msg("Trouve les %d cadeaux cachés dans la maison du Père Noël" % len(SM["cadeaux"]), 7.0)
 
 
 # ---------- intelligence des ennemis ----------
@@ -3391,10 +3406,14 @@ def _sm_ia(z, e, dt, px, py, joueur_vivant):
 
 
 # ---------- Père Noël ----------
-def _sm_reveiller_pere_noel(z):
-    SM["santa_reveille"], SM["nice"], SM["alerte"], SM["reveil_t"] = True, False, 30.0, _time.time()
-    _sm_msg("LE PÈRE NOËL S'EST RÉVEILLÉ ! TOUS LES GARDES SONT ALERTÉS !", 6.0)
-    _sm_jouer("alarme", 1.0)
+def _sm_reveiller_pere_noel(z, scenario=False):
+    """scenario=True : réveil prévu par l'histoire (dernier cadeau) ; sinon c'est le bruit qui l'a réveillé (et le « Nice List » est perdu)."""
+    now = _time.time()
+    SM["santa_reveille"], SM["alerte"], SM["reveil_t"], SM["shake_t"] = True, max(SM["alerte"], 30.0), now, now + 0.7
+    if not scenario:
+        SM["nice"] = False
+        _sm_msg("LE PÈRE NOËL S'EST RÉVEILLÉ ! TOUS LES GARDES SONT ALERTÉS !", 6.0)
+        _sm_jouer("alarme", 1.0)
     for e in SM["ennemis"]:
         if not e["mort"]:
             e["etat"], e["cible"], e["t_perdu"], e["vu"] = "alerte", (SANTA["x"], SANTA["y"]), 0.0, False
@@ -3451,17 +3470,21 @@ def _sm_joueur_mort(z, now):
 def _sm_reapparaitre(z):
     SM["pv"], SM["mort_t"] = float(SM_PV), -9.0
     SM["balles_e"], SM["balles"] = [], []
-    SANTA["x"], SANTA["y"] = z["spawn"]
+    fuite = SM["phase"] == "fuite"
+    SANTA["x"], SANTA["y"] = z["respawn_fuite"] if fuite else z["spawn"]       # pendant la fuite, on réapparaît près de la porte de secours
     for e in SM["ennemis"]:
         if not e["mort"] and e["etat"] != "patrouille":
             _sm_reprendre_patrouille(z, e)
-    SM["alerte"] = 0.0
-    _sm_msg("Tu as été repéré ! Retour à l'entrée de la propriété.", 4.0)
+    if not fuite:
+        SM["alerte"] = 0.0
+    _sm_msg("Tu as été éliminé ! Retour près de la porte de secours." if fuite else "Tu as été repéré ! Retour à l'entrée de la propriété.", 4.0)
 
 
 def santa_mission_maj(z, dt, now):
     """Tout ce qui vit dans la propriété : ennemis, tirs, cadeaux, Père Noël."""
     px, py = SANTA["x"], SANTA["y"]
+    if SM["phase"] in ("cine", "fin"):
+        return
     vivant = SM["mort_t"] < 0
     # --- mort et retour à l'entrée
     if not vivant:
@@ -3491,9 +3514,20 @@ def santa_mission_maj(z, dt, now):
             _sm_jouer("cadeau", 0.9)
             if SM["nb_cadeaux"] >= len(SM["cadeaux"]):
                 SM["tous"] = True
-                _sm_msg("Tous les cadeaux sont récupérés ! Retourne à la grille de la propriété.", 7.0)
+                _sm_declencher_fuite(z, now)                                  # le Père Noël se réveille : il faut fuir !
             else:
                 _sm_msg("Cadeau récupéré (%s) : %d / %d" % (g["salle"], SM["nb_cadeaux"], len(SM["cadeaux"])), 4.0)
+    # --- le traîneau (seulement pendant la fuite)
+    tr = z.get("traineau")
+    if tr:
+        a, b, c, d = tr["zone"]
+        if a <= px <= c and b <= py <= d:
+            if SM["phase"] == "fuite":
+                _sm_demarrer_cine(z, now)
+                return
+            if now - SM["t_tr"] > 4.0:
+                SM["t_tr"] = now
+                _sm_msg("Il te faut d'abord les %d cadeaux !" % len(SM["cadeaux"]), 3.0)
     # --- tir du joueur
     SM["t_tir"] -= dt
     ang = SM["aim_ang"] if SM["aim_utilise"] else math.atan2(SM["diry"], SM["dirx"])
@@ -3596,7 +3630,7 @@ def _sm_placer_aim(x, y):
 
 
 def santa_evenement(event):
-    if not SM or SANTA["zone"] != "maison":
+    if not SM or SANTA["zone"] != "maison" or SM.get("phase") in ("cine", "fin") or SM.get("confirm"):
         return
     if event.type not in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
         return
@@ -3696,6 +3730,9 @@ def _sm_dessiner_garde(e, sx, sy):
 
 def santa_mission_dessiner(z, cam_x, cam_y, now):
     ox, oy = -cam_x, -cam_y
+    SM["cam"] = (cam_x, cam_y)
+    _sm_dessiner_traineau_gare(z, ox, oy)                                   # le traîneau garé près des écuries
+    _sm_dessiner_porte_secours(z, ox, oy, now)                              # la porte de secours (fermée, puis ouverte)
     for g in SM["cadeaux"]:
         if not g["pris"]:
             _sm_dessiner_cadeau(g, ox, oy, now)
@@ -3716,13 +3753,15 @@ def santa_mission_dessiner(z, cam_x, cam_y, now):
                             img = _SM_ZZZ[taille] = pygame.font.SysFont(None, taille).render(lettre, True, (200, 222, 255))
                         ecran.blit(img, (sx + 120 + int(t0 * 18) + k * 10, sy - 90 - int(t0 * 38)))
             else:
+                _sm_dessiner_pere_noel_reveille(z, ox, oy, now)
                 age = now - SM["reveil_t"]
                 if age < 6.0:
                     img = _SA_HUD.get("hohoho")
                     if img is None:
-                        img = _SA_HUD["hohoho"] = police_jeu.render("HO HO HO ?!", True, (255, 80, 80))
-                    pygame.draw.rect(ecran, (255, 255, 255), (sx - img.get_width() // 2 - 10, sy - 130, img.get_width() + 20, img.get_height() + 12), 0, border_radius=10)
-                    ecran.blit(img, (sx - img.get_width() // 2, sy - 124))
+                        img = _SA_HUD["hohoho"] = _sm_police(72).render("HO HO HO !!!", True, (255, 60, 60))
+                    sec = int(math.sin(now * 25.0) * 4) if age < 1.5 else 0
+                    pygame.draw.rect(ecran, (255, 255, 255), (sx - img.get_width() // 2 - 14 + sec, sy - 200, img.get_width() + 28, img.get_height() + 16), 0, border_radius=14)
+                    ecran.blit(img, (sx - img.get_width() // 2 + sec, sy - 192))
     # ennemis : champ de vision, puis corps
     proches = [e for e in SM["ennemis"] if not e["mort"] and not _sm_hors_ecran(int(e["x"] + ox), int(e["y"] + oy), 520)]
     for e in proches:
@@ -3793,7 +3832,7 @@ def santa_mission_hud(z, now):
             k = _sa_hud_texte(("kills", SM["kills"]), police_petite, "ENNEMIS ÉLIMINÉS : %d" % SM["kills"], BLANC_NEON)
             ecran.blit(k, (cx - k.get_width() // 2, 150))
     obj = ("Rejoins la propriété du Père Noël (portail à l'est)" if not maison else
-           ("Tous les cadeaux sont à toi : retourne à la grille" if SM["tous"] else "Trouve les cadeaux cachés dans les pièces de la maison"))
+           ("FUIS ! Sors par la porte de secours et rejoins le traîneau, à l'est du jardin" if SM["phase"] == "fuite" else "Trouve les cadeaux cachés dans les pièces de la maison"))
     o = _sa_hud_texte(("obj", obj), police_petite, obj, BLANC_NEON)
     ecran.blit(o, (cx - o.get_width() // 2, 62))
     if now - SM["msg_t"] < SM.get("msg_d", 5.0) and SM["msg"]:
@@ -3804,6 +3843,16 @@ def santa_mission_hud(z, now):
         ecran.blit(m, (r.x + 20, r.y + 11))
     if not maison:
         return
+    if SM["phase"] == "fuite":                                              # flèche vers la porte de secours, puis vers le traîneau
+        p = z["porte_secours"]["rect"]
+        tr = z["traineau"]
+        if SANTA["x"] < p[2] + 40:
+            _sm_fleche(z, (p[0] + p[2]) / 2.0, (p[1] + p[3]) / 2.0, "SORTIE")
+        else:
+            _sm_fleche(z, tr["x"] + 190, tr["y"] + 140, "TRAÎNEAU")
+    if now < SM["flash_t"]:
+        v = int(200 * (SM["flash_t"] - now) / 0.45)
+        ecran.fill((v, v, v), special_flags=pygame.BLEND_RGB_ADD)
     sp = z.get("santa_pos")
     if sp and not SM["santa_reveille"] and (SM["bruit"] > 4 or math.hypot(SANTA["x"] - sp[0], SANTA["y"] - sp[1]) < 700):
         pygame.draw.rect(ecran, (14, 18, 36), (cx - 110, HAUTEUR - 56, 220, 14), 0, border_radius=6)
@@ -3823,16 +3872,419 @@ def santa_mission_hud(z, now):
     _sm_dessiner_commandes()
 
 
+# ==================== FIN DE LA MISSION : réveil, fuite, traîneau, cinématique, « MISSION ACCOMPLIE » ====================
+# (les récompenses ne sont pas encore branchées : voir santa_mission_recompenses)
+_SM_SPR = {}
+_SM_FIN_FONTS = {}
+
+
+def _sm_police(taille):
+    f = _SM_FIN_FONTS.get(taille)
+    if f is None:
+        f = _SM_FIN_FONTS[taille] = pygame.font.SysFont(None, taille)
+    return f
+
+
+def santa_mission_recompenses(stats):
+    """À BRANCHER PLUS TARD : la réussite doit être enregistrée côté serveur (Worker), une seule fois par compte,
+    puis 2 000 à 3 000 pièces + le skin exclusif. Pour l'instant : rien n'est donné."""
+    return
+
+
+# ---------- le déclenchement de la fuite (dernier cadeau ramassé) ----------
+def _sm_ouvrir_porte(z):
+    p = z.get("porte_secours")
+    if not p or p["ouverte"]:
+        return
+    p["ouverte"] = True
+    if p["rect"] in z["rects"]:
+        z["rects"].remove(p["rect"])
+    _sa_indexer(z)
+    cols, rows, tab = SM["nav"]
+    c0, r0 = int(p["rect"][0] // _SM_NC), int(p["rect"][1] // _SM_NC)
+    for r in range(r0 - 3, r0 + 6):                                   # la grille de déplacement des ennemis apprend que la porte est ouverte
+        for c in range(c0 - 3, c0 + 4):
+            if 0 <= c < cols and 0 <= r < rows:
+                tab[r * cols + c] = 0 if _sa_bloque(z, c * _SM_NC + _SM_NC // 2, r * _SM_NC + _SM_NC // 2, 20) else 1
+
+
+def _sm_renforts(z):
+    """Des gardes et des drones supplémentaires arrivent dans le jardin est, autour du traîneau."""
+    p = z["porte_secours"]["rect"]
+    att = _sm_atteignables(SM["nav"], p[2] + 60, (p[1] + p[3]) / 2.0)
+    rng = random.Random(777)
+    cible = (p[2] + 60, (p[1] + p[3]) / 2.0)
+    T = SA_T
+    for (k, c0, r0, c1, r1, skin, n) in (("garde", 97, 17, 108, 23.5, "mercenaire_rouge", 3), ("drone", 97, 17, 108, 23.5, None, 1),
+                                         ("garde", 96, 34, 108, 46, "commandant_dore", 3), ("drone", 96, 34, 108, 46, None, 1),
+                                         ("garde", 96, 5, 108, 10, "tireur_delite", 2), ("garde", 103, 19, 108, 23.5, "mercenaire_rouge", 1)):
+        for _ in range(n):
+            pt = _sm_point_libre(z, rng, c0, r0, c1, r1, att, 28)
+            if pt is None:
+                continue
+            e = _sm_ennemi(k, pt[0], pt[1], _sm_route(z, rng, pt[0], pt[1], att, 3, 500), len(SM["ennemis"]), skin)
+            e["etat"], e["cible"], e["t_etat"] = "enquete", cible, 14.0       # ils viennent vérifier la porte de secours
+            SM["ennemis"].append(e)
+
+
+def _sm_declencher_fuite(z, now):
+    SM["phase"], SM["alerte"] = "fuite", 9999.0
+    if not SM["santa_reveille"]:
+        _sm_reveiller_pere_noel(z, True)                                # réveil brusque (le « Nice List » reste valable)
+    SM["shake_t"], SM["flash_t"], SM["reveil_t"] = now + 0.9, now + 0.45, now
+    _sm_ouvrir_porte(z)
+    _sm_renforts(z)
+    _sm_msg("FUIS ! Sors par la porte de secours et rejoins le traîneau à l'est du jardin !", 9.0)
+    _sm_jouer("alarme", 1.0)
+
+
+# ---------- le traîneau : sprite dessiné par le code (garé, ou chargé avec ton personnage et les cadeaux) ----------
+def _sm_sprite_traineau(charge, gal=0):
+    cle = (charge, gal)
+    s = _SM_SPR.get(cle)
+    if s is not None:
+        return s
+    s = _SM_SPR[cle] = pygame.Surface((640, 270), pygame.SRCALPHA)
+    pg = pygame.draw
+    OR, ROUGE = (222, 170, 70), (190, 35, 45)
+    pg.line(s, (200, 204, 216), (30, 214), (340, 214), 8)                                  # patins
+    pg.line(s, (200, 204, 216), (340, 214), (366, 190), 7)
+    pg.line(s, (200, 204, 216), (366, 190), (368, 166), 6)
+    pg.rect(s, ROUGE, (40, 112, 290, 94), 0, border_radius=42)                              # corps
+    pg.rect(s, (140, 22, 34), (68, 130, 234, 58), 0, border_radius=26)
+    pg.rect(s, OR, (40, 112, 290, 9), 0, border_radius=4)
+    pg.rect(s, OR, (46, 196, 278, 8), 0, border_radius=4)
+    pg.rect(s, ROUGE, (24, 82, 56, 70), 0, border_radius=14)                                # dossier
+    pg.rect(s, OR, (24, 82, 56, 8), 0, border_radius=4)
+    for k in range(6):
+        pg.circle(s, _NOEL_AMPOULES[k % 4], (74 + k * 44, 130), 6)
+    if charge:
+        for i, g in enumerate(SM.get("cadeaux") or [{"col": c} for c in _SA_CADEAUX]):       # les cadeaux du braquage dans le traîneau
+            x, y = 92 + (i % 3) * 66, 100 - (i // 3) * 30
+            pg.rect(s, g["col"], (x, y, 46, 36), 0, border_radius=4)
+            pg.rect(s, (255, 214, 90), (x + 20, y, 7, 36))
+            pg.rect(s, (255, 214, 90), (x, y + 14, 46, 7))
+            pg.circle(s, (255, 214, 90), (x + 14, y - 3), 6)
+            pg.circle(s, (255, 214, 90), (x + 32, y - 3), 6)
+        img = img_joueur_droite
+        s.blit(img, (250 - img.get_width() // 2, 70 - img.get_height() // 2))
+    for (rx, ry) in ((400, 160), (520, 150)):                                               # rennes (face à droite)
+        pg.line(s, (110, 80, 50), (330, 160), (rx - 30, ry), 3)
+        for j, dx in enumerate((-26, -10, 12, 28)):
+            haut = 16 if (j + gal) % 2 == 0 else -4
+            pg.line(s, (90, 58, 34), (rx + dx, ry + 14), (rx + dx + (10 if gal else -6), ry + 36 + haut // 2), 6)
+        pg.ellipse(s, (120, 76, 46), (rx - 42, ry - 24, 84, 48))
+        pg.circle(s, (136, 88, 54), (rx + 50, ry - 16), 18)
+        pg.circle(s, (230, 40, 50), (rx + 66, ry - 12), 7)
+        pg.line(s, (200, 176, 130), (rx + 44, ry - 30), (rx + 36, ry - 62), 4)
+        pg.line(s, (200, 176, 130), (rx + 54, ry - 30), (rx + 62, ry - 62), 4)
+        pg.line(s, (200, 176, 130), (rx + 36, ry - 62), (rx + 24, ry - 74), 3)
+        pg.line(s, (200, 176, 130), (rx + 62, ry - 62), (rx + 74, ry - 74), 3)
+    return s
+
+
+def _sm_dessiner_traineau_gare(z, ox, oy):
+    tr = z.get("traineau")
+    if not tr:
+        return
+    sx, sy = int(tr["x"] + ox), int(tr["y"] + oy)
+    if _sm_hors_ecran(sx + 300, sy + 100, 520):
+        return
+    pygame.draw.ellipse(ecran, (4, 6, 14), (sx + 20, sy + 190, 330, 40))
+    pygame.draw.ellipse(ecran, (4, 6, 14), (sx + 360, sy + 170, 220, 34))
+    ecran.blit(_sm_sprite_traineau(False), (sx, sy))
+    if SM.get("phase") == "fuite":
+        ecran.blit(_glow((110, 90, 24), 230), (sx + 190 - 230, sy + 140 - 230), special_flags=pygame.BLEND_RGB_ADD)
+        if int(_time.time() * 3) % 2 == 0:
+            t = _sa_hud_texte("tr_marque", police_jeu, "TRAÎNEAU", JAUNE_CYBER)
+            ecran.blit(t, (sx + 190 - t.get_width() // 2, sy - 40))
+
+
+def _sm_dessiner_porte_secours(z, ox, oy, now):
+    p = z.get("porte_secours")
+    if not p:
+        return
+    x0, y0, x1, y1 = p["rect"]
+    sx, sy = int(x0 + ox), int(y0 + oy)
+    if _sm_hors_ecran(sx, sy, 160):
+        return
+    if not p["ouverte"]:
+        pygame.draw.rect(ecran, (78, 84, 98), (sx + 4, sy + 4, int(x1 - x0) - 8, int(y1 - y0) - 8), 0, border_radius=4)
+        pygame.draw.rect(ecran, (150, 156, 170), (sx + 4, sy + 4, int(x1 - x0) - 8, int(y1 - y0) - 8), 3, border_radius=4)
+        pygame.draw.rect(ecran, (190, 40, 50), (sx + 20, sy + 52, 24, 24), 0, border_radius=4)
+    else:
+        ecran.blit(_glow((20, 110, 50) if int(now * 3) % 2 == 0 else (10, 60, 30), 120), (sx + 32 - 120, sy + 64 - 120), special_flags=pygame.BLEND_RGB_ADD)
+        t = _sa_hud_texte("porte_sortie", police_petite, "SORTIE", (120, 255, 150))
+        ecran.blit(t, (sx + 32 - t.get_width() // 2, sy - 22))
+
+
+def _sm_dessiner_pere_noel_reveille(z, ox, oy, now):
+    sp = z.get("santa_pos")
+    if not sp or not SM["santa_reveille"]:
+        return
+    sx, sy = int(sp[0] + ox), int(sp[1] + oy)
+    if _sm_hors_ecran(sx, sy, 200):
+        return
+    pg = pygame.draw
+    sec = math.sin(now * 14.0) * 3.0 if now - SM["reveil_t"] < 3.0 else 0.0                    # il s'agite quelques secondes
+    pg.rect(ecran, (190, 35, 45), (sx - 36, sy - 74 + int(sec), 72, 64), 0, border_radius=14)    # torse assis dans le lit
+    pg.circle(ecran, (242, 200, 165), (sx, sy - 88 + int(sec)), 28)                            # tête
+    pg.ellipse(ecran, (255, 255, 255), (sx - 30, sy - 80 + int(sec), 60, 50))                  # barbe
+    pg.ellipse(ecran, (200, 35, 45), (sx - 32, sy - 124 + int(sec), 64, 38))                   # bonnet
+    pg.circle(ecran, (255, 255, 255), (sx + 34, sy - 112 + int(sec)), 10)
+    for dx in (-10, 10):
+        pg.circle(ecran, (255, 255, 255), (sx + dx, sy - 92 + int(sec)), 7)                    # yeux grands ouverts
+        pg.circle(ecran, (20, 20, 30), (sx + dx, sy - 92 + int(sec)), 3)
+    pg.ellipse(ecran, (60, 10, 14), (sx - 8, sy - 74 + int(sec), 16, 14))                      # bouche ouverte : « HO ! »
+    pg.line(ecran, (190, 35, 45), (sx - 36, sy - 60), (sx - 60, sy - 96 - int(sec)), 9)        # bras levés
+    pg.line(ecran, (190, 35, 45), (sx + 36, sy - 60), (sx + 60, sy - 96 + int(sec)), 9)
+
+
+# ---------- flèche vers l'objectif (porte de secours, puis traîneau) ----------
+def _sm_fleche(z, tx, ty, etiquette):
+    ox, oy = SM.get("cam", (0, 0))
+    sx, sy = tx - ox, ty - oy
+    if 80 < sx < LARGEUR - 80 and 80 < sy < HAUTEUR - 80:
+        return
+    cx, cy = LARGEUR / 2.0, HAUTEUR / 2.0
+    a = math.atan2(sy - cy, sx - cx)
+    rx, ry = LARGEUR * 0.40, HAUTEUR * 0.38
+    px, py = cx + math.cos(a) * rx, cy + math.sin(a) * ry
+    pts = [(px + math.cos(a) * 26, py + math.sin(a) * 26), (px + math.cos(a + 2.5) * 22, py + math.sin(a + 2.5) * 22), (px + math.cos(a - 2.5) * 22, py + math.sin(a - 2.5) * 22)]
+    pygame.draw.polygon(ecran, JAUNE_CYBER if int(_time.time() * 3) % 2 == 0 else ROUGE_ALERTE, [(int(x), int(y)) for x, y in pts])
+    d = int(math.hypot(tx - SANTA["x"], ty - SANTA["y"]) / 50)
+    t = _sa_hud_texte(("fl", etiquette, d), police_petite, "%s  %d m" % (etiquette, d), BLANC_NEON)
+    ecran.blit(t, (int(px - t.get_width() / 2), int(py + (30 if py < cy else -44))))
+
+
+# ---------- cinématique : le traîneau décolle ----------
+CINE_DUREE = 11.5
+
+
+def _sm_demarrer_cine(z, now):
+    tr = z["traineau"]
+    SM["phase"] = "cine"
+    SM["t_fin"] = now
+    SM["balles"], SM["balles_e"], SM["fx"] = [], [], []
+    veil = pygame.Surface((LARGEUR, HAUTEUR))
+    veil.fill((6, 8, 26))
+    rng = random.Random(4)
+    SM["cine"] = {"t0": now, "x": tr["x"], "y": tr["y"], "part": [], "tirs": [], "veil": veil, "etoiles": [(rng.uniform(0, LARGEUR), rng.uniform(0, HAUTEUR * 0.8), rng.uniform(0, 6.28), rng.choice((1, 2, 2, 3))) for _ in range(110)],
+                  "cam": None, "p0": (SANTA["x"], SANTA["y"]), "last": now}
+
+
+def _sm_cine_position(c, t):
+    """Position au sol (gx, gy) et altitude du traîneau à l'instant t de la cinématique."""
+    gx, gy, alt = c["x"], c["y"], 0.0
+    if t >= 1.8:
+        u = min(t, 3.6) - 1.8                                           # il prend de la vitesse au sol
+        gx += 0.5 * 70.0 * u * u
+    if t >= 3.6:
+        u = t - 3.6                                                     # puis il décolle : il monte vers le ciel, un peu vers la droite
+        gx += 0.5 * 70.0 * 1.8 ** 2 + 30.0 * u
+        alt = 25.0 * u + 70.0 * u * u
+    return gx, gy, alt
+
+
+def _sm_cine_jouer(z, now):
+    c = SM["cine"]
+    t = now - c["t0"]
+    dt = min(0.05, max(0.001, clock.get_time() / 1000.0))
+    if t > 3.0 and clic_detecte:
+        t = CINE_DUREE + 1
+    if pygame.key.get_pressed()[pygame.K_ESCAPE]:
+        t = CINE_DUREE + 1
+    if t >= CINE_DUREE:
+        SM["phase"] = "fin"
+        SM["fin"] = {"t0": now}
+        santa_mission_recompenses({"cadeaux": SM["nb_cadeaux"], "temps": SM["t_fin"] - (SM.get("t_debut") or SM["t_fin"]), "kills": SM["kills"], "nice": SM["nice"]})
+        return
+    gx, gy, alt = _sm_cine_position(c, t)
+    # caméra : sur le traîneau jusqu'au décollage, puis elle reste en place (il s'envole)
+    if t < 3.6 or c["cam"] is None:
+        cx_ = gx + 190
+        cam_x = int(min(max(cx_ - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR)))
+        cam_y = int(min(max(gy + 100 - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR)))
+        if t >= 3.4:
+            c["cam"] = (cam_x, cam_y)
+    else:
+        cam_x = c["cam"][0]
+        cam_y = int(max(0, c["cam"][1] - 0.6 * alt))                    # la caméra monte avec lui (jusqu'en haut de la carte)
+    _sa_gerer(z, cam_x, cam_y, True)
+    for a in range(max(0, cam_x // SA_CH), min(z["nc"] - 1, (cam_x + LARGEUR) // SA_CH) + 1):
+        for b in range(max(0, cam_y // SA_CH), min(z["nr"] - 1, (cam_y + HAUTEUR) // SA_CH) + 1):
+            surf = SANTA["surf"].get((a, b))
+            if surf is not None:
+                ecran.blit(surf, (a * SA_CH - cam_x, b * SA_CH - cam_y))
+            else:
+                ecran.fill(z["fond"], (a * SA_CH - cam_x, b * SA_CH - cam_y, SA_CH, SA_CH))
+    ox, oy = -cam_x, -cam_y
+    # les gardes et les drones restent au sol : on les voit, immobiles, tirer vers le ciel
+    for e in SM["ennemis"]:
+        if e["mort"]:
+            continue
+        sx, sy = int(e["x"] + ox), int(e["y"] + oy)
+        if _sm_hors_ecran(sx, sy, 100):
+            continue
+        if e["k"] == "drone":
+            _sm_dessiner_drone(e, sx, sy, now)
+        else:
+            _sm_dessiner_garde(e, sx, sy)
+        if t > 3.2 and t < 7.0 and int(now * 6 + e["id"]) % 4 == 0:
+            sxs, sys_ = int(gx + 190 + ox), int(gy + 100 + oy - alt)
+            a = math.atan2(sys_ - sy, sxs - sx)
+            pygame.draw.line(ecran, (255, 150, 80), (sx, sy), (int(sx + math.cos(a) * 120), int(sy + math.sin(a) * 120)), 3)
+    # le traîneau
+    gal = int(now * 8) % 2 if t > 1.8 else 0
+    spr = _sm_sprite_traineau(True, gal)
+    sx, sy = int(gx + ox), int(gy + oy)
+    if alt <= 0.0:
+        pygame.draw.ellipse(ecran, (4, 6, 14), (sx + 20, sy + 190, 330, 40))
+        pygame.draw.ellipse(ecran, (4, 6, 14), (sx + 360, sy + 170, 220, 34))
+        if t > 1.8:                                                     # poudreuse soulevée par les patins
+            for _ in range(3):
+                c["part"].append([gx + random.uniform(20, 300), gy + 214, random.uniform(-50, 50), random.uniform(-90, -20), 0.0])
+        ecran.blit(spr, (sx, sy))
+    else:
+        u = max(0.0, (t - 3.6) / 4.6)
+        echelle = max(0.2, 1.0 - 0.8 * min(1.0, u))
+        ombre = max(0.2, 1.0 - alt / 900.0)
+        pygame.draw.ellipse(ecran, (4, 6, 14), (int(sx + 20), int(sy + 190), int(330 * ombre), int(40 * ombre)))
+        img = pygame.transform.rotozoom(spr, min(16.0, 5.0 + u * 14.0), echelle)
+        px, py = sx + 320 * (1 - echelle) * 0.5, sy - alt
+        ecran.blit(img, (int(px), int(py + 135 * (1 - echelle))))
+        c["part"].append([gx + 20, gy - alt + 150, random.uniform(-60, -10), random.uniform(10, 60), 0.0])
+        ecran.blit(_glow((120, 96, 30), 130), (int(px + 160 * echelle) - 130, int(py + 135) - 130), special_flags=pygame.BLEND_RGB_ADD)
+    restantes = []
+    for p in c["part"]:
+        p[4] += dt
+        if p[4] < 1.3:
+            p[0] += p[2] * dt
+            p[1] += p[3] * dt
+            restantes.append(p)
+            pt = (int(p[0] + ox), int(p[1] + oy))
+            if p[1] < gy + 200 and alt > 0:
+                pygame.draw.circle(ecran, melange((255, 220, 110), (0, 0, 0), min(1.0, p[4] / 1.3)), pt, max(1, int(5 * (1 - p[4] / 1.3))))
+            else:
+                pygame.draw.circle(ecran, (226, 234, 250), pt, max(1, int(7 * (1 - p[4] / 1.3))))
+    c["part"] = restantes[-160:]
+    # la nuit tombe sur la propriété pendant que le traîneau s'éloigne
+    nuit = max(0.0, min(1.0, (t - 4.2) / 4.0))
+    if nuit > 0:
+        c["veil"].set_alpha(int(215 * nuit))
+        ecran.blit(c["veil"], (0, 0))
+        for (x, y, ph, tail) in c["etoiles"]:
+            if nuit > 0.3 and math.sin(now * 3 + ph) > -0.3:
+                pygame.draw.circle(ecran, (235, 240, 255), (int(x), int(y)), tail)
+        if t > 6.0:
+            ecran.blit(_glow((70, 76, 110), 230), (int(LARGEUR * 0.82) - 230, int(HAUTEUR * 0.2) - 230), special_flags=pygame.BLEND_RGB_ADD)
+            pygame.draw.circle(ecran, (236, 238, 220), (int(LARGEUR * 0.82), int(HAUTEUR * 0.2)), 46)
+        if alt > 0:                                                     # le traîneau reste visible au-dessus du voile
+            u = max(0.0, (t - 3.6) / 4.6)
+            echelle = max(0.2, 1.0 - 0.8 * min(1.0, u))
+            img = pygame.transform.rotozoom(spr, min(16.0, 5.0 + u * 14.0), echelle)
+            px, py = sx + 320 * (1 - echelle) * 0.5, sy - alt
+            ecran.blit(img, (int(px), int(py + 135 * (1 - echelle))))
+    if t > 8.0:
+        txt = _sa_hud_texte("joyeux_noel", _sm_police(92), "JOYEUX NOËL !", (255, 226, 140))
+        al = min(1.0, (t - 8.0) / 1.2)
+        txt2 = txt.copy()
+        txt2.set_alpha(int(255 * al))
+        ecran.blit(txt2, (LARGEUR // 2 - txt.get_width() // 2, int(HAUTEUR * 0.42)))
+    if t > 3.0:
+        sk = _sa_hud_texte("skip", police_petite, "Touche l'écran pour passer", (170, 180, 210))
+        ecran.blit(sk, (LARGEUR // 2 - sk.get_width() // 2, HAUTEUR - 40))
+
+
+# ---------- écran de fin : « MISSION ACCOMPLIE » ----------
+def _sm_fin_jouer(z, now):
+    f = SM["fin"]
+    t = now - f["t0"]
+    c = SM["cine"]
+    ecran.fill((6, 8, 26))
+    for (x, y, ph, tail) in c["etoiles"]:
+        if math.sin(now * 3 + ph) > -0.3:
+            pygame.draw.circle(ecran, (235, 240, 255), (int(x), int(y)), tail)
+    ecran.blit(_glow((70, 76, 110), 230), (int(LARGEUR * 0.82) - 230, int(HAUTEUR * 0.2) - 230), special_flags=pygame.BLEND_RGB_ADD)
+    pygame.draw.circle(ecran, (236, 238, 220), (int(LARGEUR * 0.82), int(HAUTEUR * 0.2)), 46)
+    dt = min(0.07, clock.get_time() / 1000.0)
+    for fl in SANTA["neige"]:                                           # la neige continue de tomber
+        fl[1] += fl[2] * dt
+        fl[0] += fl[3] * dt
+        if fl[1] > HAUTEUR + 4:
+            fl[1], fl[0] = -4.0, random.uniform(0, LARGEUR)
+        ecran.fill((236, 243, 255), (int(fl[0]), int(fl[1]), fl[4], fl[4]))
+    al = min(1.0, t / 0.8)
+    pw, ph = 820, 560
+    px, py = LARGEUR // 2 - pw // 2, HAUTEUR // 2 - ph // 2 + int((1 - al) * 40)
+    pygame.draw.rect(ecran, (14, 18, 40), (px, py, pw, ph), 0, border_radius=24)
+    pygame.draw.rect(ecran, ROUGE_ALERTE, (px, py, pw, ph), 4, border_radius=24)
+    for k in range(int(pw // 36)):                                      # guirlande en haut du panneau
+        pygame.draw.circle(ecran, _NOEL_AMPOULES[k % 4], (px + 24 + k * 36, py + 14 + int(math.sin(k * 0.9) * 4)), 6)
+    titre = _sa_hud_texte("fin_titre", _sm_police(96), "MISSION ACCOMPLIE", (255, 226, 140))
+    ecran.blit(titre, (LARGEUR // 2 - titre.get_width() // 2, py + 50))
+    noel = _sa_hud_texte("fin_noel", _sm_police(60), "Joyeux Noël à toi !", (255, 110, 120))
+    ecran.blit(noel, (LARGEUR // 2 - noel.get_width() // 2, py + 128))
+    temps = int((SM["t_fin"] - (SM.get("t_debut") or SM["t_fin"])))
+    lignes = ["Cadeaux volés : %d / %d" % (SM["nb_cadeaux"], max(1, len(SM["cadeaux"]))), "Temps : %d min %02d s" % (temps // 60, temps % 60),
+              "Ennemis éliminés : %d" % SM["kills"]]
+    y = py + 214
+    for l in lignes:
+        s = _sa_hud_texte(("fin_l", l), police_jeu, l, BLANC_NEON)
+        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y))
+        y += 48
+    if SM["nice"]:
+        s = _sa_hud_texte("fin_nice", police_jeu, "NICE LIST : tu n'as pas réveillé le Père Noël avant la fin !", (120, 255, 150))
+        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y + 8))
+    r = pygame.Rect(LARGEUR // 2 - 190, py + ph - 100, 380, 64)
+    bouton_neon(r, VERT_FLUO, "RETOUR AU MENU", police_bouton)
+    if t > 0.6 and ((clic_detecte and r.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]):
+        parc_liberer()
+        lancer_transition(("etat", ETAT_MENU))
+
+
+# ---------- confirmation quand on veut quitter la propriété sans avoir tous les cadeaux ----------
+def _sm_dialogue_sortie(z, now):
+    cx = LARGEUR // 2
+    r = pygame.Rect(cx - 380, HAUTEUR // 2 - 150, 760, 300)
+    pygame.draw.rect(ecran, (14, 18, 40), r, 0, border_radius=20)
+    pygame.draw.rect(ecran, JAUNE_CYBER, r, 3, border_radius=20)
+    t1 = _sa_hud_texte("conf1", police_jeu, "Retourner au quartier ?", BLANC_NEON)
+    t2 = _sa_hud_texte("conf2", police_petite, "Il te manque encore des cadeaux : la mission n'est pas terminée.", (200, 210, 235))
+    ecran.blit(t1, (cx - t1.get_width() // 2, r.y + 34))
+    ecran.blit(t2, (cx - t2.get_width() // 2, r.y + 92))
+    oui = pygame.Rect(cx - 340, r.y + 170, 320, 64)
+    non = pygame.Rect(cx + 20, r.y + 170, 320, 64)
+    bouton_neon(oui, ROUGE_ALERTE, "OUI, SORTIR", police_bouton)
+    bouton_neon(non, VERT_FLUO, "NON, CONTINUER", police_bouton)
+    if clic_detecte:
+        if oui.collidepoint(clic_x, clic_y):
+            SM["confirm"] = False
+            SANTA["cd"] = now + 6.0
+            lancer_transition(("santa_zone", "quartier", "retour"))
+        elif non.collidepoint(clic_x, clic_y):
+            SM["confirm"] = False
+            SANTA["y"] -= 170
+            SANTA["cd"] = now + 1.0
+
+
 def jouer_santa():
     z = _SA_ZONES.get(SANTA["zone"])
-    if z is None or (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
+    now = _time.time()
+    phase = SM.get("phase", "fouille")
+    if z is not None and phase == "cine":                               # cinématique : le traîneau s'envole
+        _sm_cine_jouer(z, now)
+        return
+    if z is not None and phase == "fin":                                # écran « MISSION ACCOMPLIE »
+        _sm_fin_jouer(z, now)
+        return
+    if z is None or (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y) and not SM.get("confirm")) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
         parc_liberer()
         lancer_transition(("etat", ETAT_MENU))
         return
-    now = _time.time()
     dt = min(0.05, max(0.001, clock.get_time() / 1000.0))
     maison = z["nom"] == "maison"
-    vivant = SM.get("mort_t", -9.0) < 0
+    vivant = SM.get("mort_t", -9.0) < 0 and not SM.get("confirm")
     # le déplacement suit le TEMPS (et non le nombre d'images) : même vitesse à 30 ou à 60 images par seconde
     f = min(2.6, max(0.5, clock.get_time() / 16.667))
     dx = dy = 0.0
@@ -3868,13 +4320,29 @@ def jouer_santa():
         for so in z["sorties"]:
             a, b, c, d = so["rect"]
             if a <= SANTA["x"] <= c and b <= SANTA["y"] <= d:
+                if maison and so["vers"] == "quartier":
+                    if SM["phase"] == "fuite":                          # pendant la fuite, la grille est verrouillée
+                        SANTA["cd"] = now + 2.0
+                        SANTA["y"] -= 160
+                        _sm_msg("La grille est verrouillée ! Fuis par le traîneau, à l'est du jardin.", 4.0)
+                    else:                                               # sinon on demande confirmation avant de quitter la propriété
+                        SM["confirm"] = True
+                        SANTA["cd"] = now + 0.5
+                    break
                 SANTA["cd"] = now + 6.0
                 lancer_transition(("santa_zone", so["vers"], so["arrivee"]))
                 break
-    if maison:
+    if maison and not SM.get("confirm"):
         santa_mission_maj(z, dt, now)                                   # ennemis, tirs, cadeaux, Père Noël
+        if SM["phase"] == "cine":                                       # le joueur vient de monter dans le traîneau
+            _sm_cine_jouer(z, now)
+            return
     cam_x = int(min(max(SANTA["x"] - LARGEUR // 2, 0), max(0, z["w"] - LARGEUR)))
     cam_y = int(min(max(SANTA["y"] - HAUTEUR // 2, 0), max(0, z["h"] - HAUTEUR)))
+    if maison and now < SM.get("shake_t", -9.0):                        # secousse (réveil du Père Noël)
+        amp = 14.0 * (SM["shake_t"] - now) / 0.9
+        cam_x += int(random.uniform(-amp, amp))
+        cam_y += int(random.uniform(-amp, amp))
     _sa_gerer(z, cam_x, cam_y)
     for a in range(max(0, cam_x // SA_CH), min(z["nc"] - 1, (cam_x + LARGEUR) // SA_CH) + 1):
         for b in range(max(0, cam_y // SA_CH), min(z["nr"] - 1, (cam_y + HAUTEUR) // SA_CH) + 1):
@@ -3924,6 +4392,8 @@ def jouer_santa():
     DRAW.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
     bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
     santa_mission_hud(z, now)
+    if maison and SM.get("confirm"):
+        _sm_dialogue_sortie(z, now)
 
 
 # ---------- icône du menu (visible dès maintenant ; verrouillée avant le 25 décembre) ----------
@@ -5890,7 +6360,7 @@ def chemin_donnees(nom):
 # ==================== PROTECTION DU JEU (dissuasion) ====================
 # Empreinte du code officiel : calculée à la livraison. Si main.py est modifié, le jeu affiche « VERSION MODIFIÉE ».
 # (Tu modifies toi-même le code ? Lance le jeu, copie « Empreinte actuelle » affichée dans la console, colle-la ci-dessous.)
-EMPREINTE_OFFICIELLE = "c79e1b1c7af5c2f00588b0c5968da1b828b906f6ab74117568790cadd961bd90"
+EMPREINTE_OFFICIELLE = "fabf9d14dd96cc215929b8fb94c3d252abe76ee8e2270a4a95a5b6403ea81b2a"
 
 
 def _empreinte_du_fichier():
