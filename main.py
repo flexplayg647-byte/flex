@@ -561,7 +561,7 @@ M.join=function(level){
   if(M.status==="joining"||M.status==="ok"){return;}
   var A=window.flexAuth;
   if(!A||!A.uid||!A.pseudo){M.status="err";M.err="login";return;}
-  uid=A.uid;pseudo=A.pseudo;skin=String(A.skinActif||"").slice(0,40);
+  uid=A.uid;pseudo=A.pseudo;skin=String(window.flexSkinMission||A.skinActif||"").slice(0,40);
   M.status="joining";M.err="";M.json="[]";M.n=0;M.level=level|0;
   charger(function(){
     try{
@@ -947,7 +947,9 @@ def _mp_sprites(sid):
     if c is not None:
         return c
     try:
-        if sid in SKIN_IDS:
+        if sid == SKIN_NOEL_ID:
+            img = _skin_noel_img()
+        elif sid in SKIN_IDS:
             if _planche_skins is None:
                 _planche_skins = pygame.image.load(_asset("skins_sheet.png")).convert_alpha()
             i = SKIN_IDS.index(sid)
@@ -1722,7 +1724,7 @@ SANTA_TEST_LOCAL = False           # False = verrouillée pour tout le monde sau
 SANTA_ADMIN_EMAIL = "flexplayg647@gmail.com"      # sur le web, la mission est jouable en avance seulement avec ce compte Google (les autres voient le message du 25 décembre)
 SANTA_VITESSE = 1.15               # vitesse du joueur dans la mission (1.0 = comme le Parc ; la carte est grande, donc un peu plus vif)
 SANTA_OUVERTURE = 1798153200     # 25 décembre 2026, 00h00 heure de Paris (= 24 décembre 23h00 UTC)
-SANTA = {"actif": False, "zone": "quartier", "x": 0.0, "y": 0.0, "face": 1, "surf": {}, "neige": [], "toast_t": -99.0, "cd": 0.0}
+SANTA = {"actif": False, "zone": "quartier", "x": 0.0, "y": 0.0, "face": 1, "surf": {}, "neige": [], "toast_t": -99.0, "cd": 0.0, "modal": False}
 SA_CH = 512                        # taille d'un morceau de décor (px)
 SA_T = 64                          # taille d'une case (px)
 _SA_ZONES = {}
@@ -2924,6 +2926,10 @@ def santa_demarrer():
     SANTA["face"] = 1
     SANTA["neige"] = [[random.uniform(0, LARGEUR), random.uniform(0, HAUTEUR), random.uniform(60, 150), random.uniform(-25, 10), random.choice((1, 1, 2, 2, 3))] for _ in range(70)]
     santa_mission_reset()
+    try:
+        _appliquer_skin()                                  # le skin de la mission, s'il est porté, se voit dès le départ
+    except Exception:
+        pass
     _sm_musique_debut()                                    # « We Wish You a Merry Christmas » pendant toute la mission
     santa_changer_zone("quartier")
 
@@ -2931,6 +2937,7 @@ def santa_demarrer():
 def santa_liberer():
     SANTA.update(actif=False, surf={}, neige=[])
     SM.clear()
+    _SM_SPR.clear()
     _sm_musique_fin()                                      # la playlist de Noël reprend
     _SA_ZONES.clear()
     _SA_LUEURS.clear()
@@ -3886,9 +3893,8 @@ def _sm_police(taille):
 
 
 def santa_mission_recompenses(stats):
-    """À BRANCHER PLUS TARD : la réussite doit être enregistrée côté serveur (Worker), une seule fois par compte,
-    puis 2 000 à 3 000 pièces + le skin exclusif. Pour l'instant : rien n'est donné."""
-    return
+    """Donne les récompenses (3 000 pièces + skin « Commando du Père Noël »), une seule fois par compte."""
+    SM["recomp"] = santa_recompenses_donner()
 
 
 # ---------- le déclenchement de la fuite (dernier cadeau ramassé) ----------
@@ -4197,10 +4203,128 @@ def _sm_cine_jouer(z, now):
 
 
 # ---------- écran de fin : « MISSION ACCOMPLIE » ----------
+# ==================== RÉCOMPENSES DE LA MISSION : 3 000 pièces + skin « Commando du Père Noël » (une seule fois par compte) ====================
+SANTA_PIECES = 3000
+SKIN_NOEL_ID = "noel_mission"                     # identifiant du skin (envoyé aux autres joueurs en multijoueur)
+SKIN_NOEL_NOM = "Commando du Père Noël"
+_SKIN_NOEL = {"img": None, "grand": None}
+
+
+def _skin_noel_img():
+    """Sprite du skin de la mission (fichier skin_noel_mission.png, 160×160) réduit à la taille des autres personnages."""
+    if _SKIN_NOEL["img"] is None:
+        brut = pygame.image.load(_asset("skin_noel_mission.png")).convert_alpha()
+        _SKIN_NOEL["grand"] = brut
+        _SKIN_NOEL["img"] = pygame.transform.smoothscale(brut, (TAILLE_PERSO, TAILLE_PERSO))
+    return _SKIN_NOEL["img"]
+
+
+def skin_noel_porte():
+    return bool(BOUTIQUE.get("skin_noel") and BOUTIQUE.get("skin_noel_actif"))
+
+
+def _skin_noel_publier(porte):
+    """Informe la page web (donc les autres joueurs en multijoueur) du skin porté."""
+    if not IS_WEB:
+        return
+    try:
+        _pfs.window.flexSkinMission = SKIN_NOEL_ID if porte else ""
+    except Exception:
+        pass
+
+
+def skin_noel_basculer():
+    if not BOUTIQUE.get("skin_noel"):
+        return
+    BOUTIQUE["skin_noel_actif"] = not BOUTIQUE.get("skin_noel_actif")
+    sauvegarder_boutique()
+    _appliquer_skin()
+
+
+def santa_recompenses_donner():
+    """Donne les récompenses UNE SEULE FOIS : 3 000 pièces + le skin (porté tout de suite). Enregistré dans la sauvegarde (signée) du joueur,
+    donc aussi dans sa sauvegarde en ligne. À renforcer plus tard avec une vérification côté serveur (Worker)."""
+    if BOUTIQUE.get("santa_fait"):
+        return {"pieces": 0, "skin_nouveau": False, "deja": True}
+    BOUTIQUE["santa_fait"] = True
+    BOUTIQUE["pieces"] += SANTA_PIECES
+    nouveau = not BOUTIQUE.get("skin_noel")
+    BOUTIQUE["skin_noel"], BOUTIQUE["skin_noel_actif"] = True, True
+    sauvegarder_boutique()
+    _appliquer_skin()
+    return {"pieces": SANTA_PIECES, "skin_nouveau": nouveau, "deja": False}
+
+
+# ---------- menu : une fois la mission accomplie, l'icône SANTA ouvre cette fenêtre (plus de rejouer) ----------
+def _santa_test_outils():
+    return _santa_est_admin() or (SANTA_TEST_LOCAL and not IS_WEB)
+
+
+def _santa_modal_rects():
+    cx, cy = LARGEUR // 2, HAUTEUR // 2
+    cles = ("skin", "rejouer", "reinit", "fermer") if _santa_test_outils() else ("skin", "fermer")
+    p = pygame.Rect(cx - 380, cy - (310 + len(cles) * 76) // 2, 760, 310 + len(cles) * 76)
+    b, y = {}, p.y + 268
+    for cle in cles:
+        b[cle] = pygame.Rect(cx - 300, y, 600, 64)
+        y += 76
+    return p, b
+
+
+def dessiner_modal_santa():
+    if not SANTA.get("modal"):
+        return
+    p, b = _santa_modal_rects()
+    veil = _SA_HUD.get("veil_modal")
+    if veil is None:
+        veil = _SA_HUD["veil_modal"] = pygame.Surface((LARGEUR, HAUTEUR))
+        veil.fill((0, 0, 0))
+        veil.set_alpha(160)
+    ecran.blit(veil, (0, 0))
+    pygame.draw.rect(ecran, (14, 18, 40), p, 0, border_radius=22)
+    pygame.draw.rect(ecran, ROUGE_ALERTE, p, 3, border_radius=22)
+    t = _sa_hud_texte("md_t", _sm_police(70), "MISSION ACCOMPLIE", (255, 226, 140))
+    ecran.blit(t, (p.centerx - t.get_width() // 2, p.y + 26))
+    try:
+        _skin_noel_img()
+        ecran.blit(pygame.transform.smoothscale(_SKIN_NOEL["grand"], (140, 140)), (p.x + 50, p.y + 100))
+    except Exception:
+        pass
+    portee = bool(BOUTIQUE.get("skin_noel_actif"))
+    l1 = _sa_hud_texte("md_1", police_jeu, "Tu as volé les cadeaux du Père Noël !", BLANC_NEON)
+    l2 = _sa_hud_texte("md_2", police_petite, "Skin « %s »" % SKIN_NOEL_NOM, (255, 214, 120))
+    l3 = _sa_hud_texte(("md_3", portee), police_petite, "Tu le portes actuellement." if portee else "Tu ne le portes pas pour le moment.", (190, 200, 230))
+    ecran.blit(l1, (p.x + 220, p.y + 110))
+    ecran.blit(l2, (p.x + 220, p.y + 160))
+    ecran.blit(l3, (p.x + 220, p.y + 192))
+    nom = {"skin": "RETIRER LE SKIN" if portee else "PORTER LE SKIN", "fermer": "FERMER", "rejouer": "REJOUER (TEST)", "reinit": "RÉINITIALISER (TEST)"}
+    col = {"skin": VERT_FLUO, "fermer": ROUGE_ALERTE, "rejouer": CYAN_NEON, "reinit": JAUNE_CYBER}
+    for cle, r in b.items():
+        bouton_neon(r, col[cle], nom[cle], police_bouton)
+
+
+def _santa_modal_clic(x, y):
+    p, b = _santa_modal_rects()
+    if b["fermer"].collidepoint(x, y) or not p.collidepoint(x, y):
+        SANTA["modal"] = False
+    elif b["skin"].collidepoint(x, y):
+        skin_noel_basculer()
+    elif "rejouer" in b and b["rejouer"].collidepoint(x, y):
+        SANTA["modal"] = False
+        lancer_transition(("santa",))
+    elif "reinit" in b and b["reinit"].collidepoint(x, y):
+        BOUTIQUE["santa_fait"], BOUTIQUE["skin_noel"], BOUTIQUE["skin_noel_actif"] = False, False, False
+        sauvegarder_boutique()
+        _appliquer_skin()
+        SANTA["modal"] = False
+
+
 def _sm_fin_jouer(z, now):
+    """Écran « MISSION ACCOMPLIE » : statistiques, récompenses (pièces + skin), bouton pour porter le skin, retour au menu."""
     f = SM["fin"]
     t = now - f["t0"]
     c = SM["cine"]
+    r_ = SM.get("recomp") or {"pieces": 0, "skin_nouveau": False, "deja": True}
     ecran.fill((6, 8, 26))
     for (x, y, ph, tail) in c["etoiles"]:
         if math.sin(now * 3 + ph) > -0.3:
@@ -4215,30 +4339,74 @@ def _sm_fin_jouer(z, now):
             fl[1], fl[0] = -4.0, random.uniform(0, LARGEUR)
         ecran.fill((236, 243, 255), (int(fl[0]), int(fl[1]), fl[4], fl[4]))
     al = min(1.0, t / 0.8)
-    pw, ph = 820, 560
-    px, py = LARGEUR // 2 - pw // 2, HAUTEUR // 2 - ph // 2 + int((1 - al) * 40)
+    pw, ph = 920, 790
+    px, py = LARGEUR // 2 - pw // 2, max(8, HAUTEUR // 2 - ph // 2) + int((1 - al) * 40)
     pygame.draw.rect(ecran, (14, 18, 40), (px, py, pw, ph), 0, border_radius=24)
     pygame.draw.rect(ecran, ROUGE_ALERTE, (px, py, pw, ph), 4, border_radius=24)
     for k in range(int(pw // 36)):                                      # guirlande en haut du panneau
         pygame.draw.circle(ecran, _NOEL_AMPOULES[k % 4], (px + 24 + k * 36, py + 14 + int(math.sin(k * 0.9) * 4)), 6)
     titre = _sa_hud_texte("fin_titre", _sm_police(96), "MISSION ACCOMPLIE", (255, 226, 140))
-    ecran.blit(titre, (LARGEUR // 2 - titre.get_width() // 2, py + 50))
+    ecran.blit(titre, (LARGEUR // 2 - titre.get_width() // 2, py + 40))
     noel = _sa_hud_texte("fin_noel", _sm_police(60), "Joyeux Noël à toi !", (255, 110, 120))
-    ecran.blit(noel, (LARGEUR // 2 - noel.get_width() // 2, py + 128))
+    ecran.blit(noel, (LARGEUR // 2 - noel.get_width() // 2, py + 118))
     temps = int((SM["t_fin"] - (SM.get("t_debut") or SM["t_fin"])))
     lignes = ["Cadeaux volés : %d / %d" % (SM["nb_cadeaux"], max(1, len(SM["cadeaux"]))), "Temps : %d min %02d s" % (temps // 60, temps % 60),
               "Ennemis éliminés : %d" % SM["kills"]]
-    y = py + 214
+    y = py + 192
     for l in lignes:
         s = _sa_hud_texte(("fin_l", l), police_jeu, l, BLANC_NEON)
         ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y))
-        y += 48
+        y += 46
     if SM["nice"]:
-        s = _sa_hud_texte("fin_nice", police_jeu, "NICE LIST : tu n'as pas réveillé le Père Noël avant la fin !", (120, 255, 150))
-        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y + 8))
-    r = pygame.Rect(LARGEUR // 2 - 190, py + ph - 100, 380, 64)
-    bouton_neon(r, VERT_FLUO, "RETOUR AU MENU", police_bouton)
-    if t > 0.6 and ((clic_detecte and r.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]):
+        s = _sa_hud_texte("fin_nice", police_petite, "NICE LIST : tu n'as pas réveillé le Père Noël avant la fin !", (120, 255, 150))
+        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y + 4))
+    # ----- récompenses
+    y0 = py + 400
+    pygame.draw.line(ecran, (70, 82, 140), (px + 40, y0 - 14), (px + pw - 40, y0 - 14), 2)
+    if t > 1.0:
+        if not f.get("son"):
+            f["son"] = True
+            if not r_["deja"]:
+                _sm_jouer("cadeau", 1.0)
+        try:
+            _skin_noel_img()
+            ecran.blit(_SKIN_NOEL["grand"], (px + 70, y0 + 10))
+        except Exception:
+            pass
+        xt = px + 290
+        if r_["deja"]:
+            s = _sa_hud_texte("fin_deja", police_jeu, "Récompenses déjà reçues", (190, 200, 230))
+            ecran.blit(s, (xt, y0 + 70))
+        else:
+            k = min(1.0, (t - 1.0) / 1.6)
+            n = int(r_["pieces"] * k)
+            s = _sm_police(64).render("+ %s PIÈCES" % "{:,}".format(n).replace(",", " "), True, (255, 214, 90))
+            ecran.blit(s, (xt, y0 + 6))
+            tot = _sa_hud_texte(("fin_tot", BOUTIQUE["pieces"]), police_petite, "Tu as maintenant %s pièces" % "{:,}".format(BOUTIQUE["pieces"]).replace(",", " "), (200, 210, 235))
+            ecran.blit(tot, (xt, y0 + 80))
+            if r_["skin_nouveau"]:
+                a = _sa_hud_texte("fin_sk1", police_jeu, "SKIN DÉBLOQUÉ !", (120, 255, 150))
+                b = _sa_hud_texte("fin_sk2", police_jeu, "« %s »" % SKIN_NOEL_NOM, BLANC_NEON)
+                ecran.blit(a, (xt, y0 + 124))
+                ecran.blit(b, (xt, y0 + 168))
+    # ----- boutons
+    portee = bool(BOUTIQUE.get("skin_noel_actif"))
+    ry = py + ph - 100
+    if BOUTIQUE.get("skin_noel"):
+        r_skin = pygame.Rect(px + 40, ry, 400, 64)
+        r_menu = pygame.Rect(px + pw - 440, ry, 400, 64)
+        bouton_neon(r_skin, CYAN_NEON, "SKIN PORTÉ : OUI" if portee else "SKIN PORTÉ : NON", police_bouton)
+    else:
+        r_skin = None
+        r_menu = pygame.Rect(LARGEUR // 2 - 200, ry, 400, 64)
+    bouton_neon(r_menu, VERT_FLUO, "RETOUR AU MENU", police_bouton)
+    if t > 0.6 and clic_detecte:
+        if r_skin is not None and r_skin.collidepoint(clic_x, clic_y):
+            skin_noel_basculer()
+        elif r_menu.collidepoint(clic_x, clic_y):
+            parc_liberer()
+            lancer_transition(("etat", ETAT_MENU))
+    elif t > 0.6 and pygame.key.get_pressed()[pygame.K_ESCAPE]:
         parc_liberer()
         lancer_transition(("etat", ETAT_MENU))
 
@@ -4408,7 +4576,11 @@ def dessiner_icone_santa():
     DRAW.circle(ecran, JAUNE_CYBER, (cx, cy - 25), 4)
     DRAW.circle(ecran, ROUGE_ALERTE, (cx - 6, cy - 2), 3)
     DRAW.circle(ecran, JAUNE_CYBER, (cx + 7, cy + 3), 3)
-    if not santa_disponible():                                                     # cadenas
+    if BOUTIQUE.get("santa_fait"):                                                 # mission accomplie : pastille verte avec une coche
+        DRAW.circle(ecran, (30, 170, 80), (cx + 22, cy + 22), 13)
+        DRAW.line(ecran, (255, 255, 255), (cx + 15, cy + 22), (cx + 20, cy + 28), 4)
+        DRAW.line(ecran, (255, 255, 255), (cx + 20, cy + 28), (cx + 30, cy + 16), 4)
+    elif not santa_disponible():                                                   # cadenas
         DRAW.rect(ecran, (240, 245, 255), (cx + 8, cy + 8, 22, 17), 0, border_radius=3)
         DRAW.arc(ecran, (240, 245, 255), (cx + 11, cy - 1, 16, 18), 0, math.pi, 3)
         DRAW.circle(ecran, (20, 25, 35), (cx + 19, cy + 16), 3)
@@ -5921,16 +6093,25 @@ _planche_skins = None
 def _appliquer_skin():
     """Met le sprite du joueur selon le skin équipé (planche skins_sheet.png)."""
     global img_joueur_droite, img_joueur_gauche, img_joueur_actuel, _skin_courant, _planche_skins
-    if not IS_WEB:
-        return
-    try:
-        sid = str(_pfs.window.flexAuth.skinActif or "")
-    except Exception:
-        sid = ""
+    noel = skin_noel_porte()
+    if noel:
+        sid = SKIN_NOEL_ID                                   # skin spécial de la mission (porté si le joueur l'a choisi)
+    elif not IS_WEB:
+        if _skin_courant != SKIN_NOEL_ID:
+            return
+        sid = ""                                             # (PC) le skin spécial est retiré : on revient au personnage par défaut
+    else:
+        try:
+            sid = str(_pfs.window.flexAuth.skinActif or "")
+        except Exception:
+            sid = ""
+    _skin_noel_publier(noel)
     if sid == _skin_courant:
         return
     try:
-        if sid in SKIN_IDS:
+        if sid == SKIN_NOEL_ID:
+            img = _skin_noel_img()
+        elif sid in SKIN_IDS:
             if _planche_skins is None:
                 _planche_skins = pygame.image.load(_asset("skins_sheet.png")).convert_alpha()
             i = SKIN_IDS.index(sid)
@@ -6360,7 +6541,7 @@ def chemin_donnees(nom):
 # ==================== PROTECTION DU JEU (dissuasion) ====================
 # Empreinte du code officiel : calculée à la livraison. Si main.py est modifié, le jeu affiche « VERSION MODIFIÉE ».
 # (Tu modifies toi-même le code ? Lance le jeu, copie « Empreinte actuelle » affichée dans la console, colle-la ci-dessous.)
-EMPREINTE_OFFICIELLE = "fabf9d14dd96cc215929b8fb94c3d252abe76ee8e2270a4a95a5b6403ea81b2a"
+EMPREINTE_OFFICIELLE = "aa1d4f989d582e431cf43396d4b53a0f74378725fa903c233e19815fb596a008"
 
 
 def _empreinte_du_fichier():
@@ -9675,7 +9856,7 @@ ARTICLES_NIVEAUX = {a["cle"]: a for a in BOUTIQUE_ARTICLES if "cle" in a}
 DEFIS_VIDE = {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": False, "completes": 0, "serie": 0,
               "diff": 3, "precedents": []}
 BOUTIQUE = {"pieces": 0, "niveaux": {}, "skins": ["cyan"], "skin_actif": "cyan", "faits": [], "etoiles": {},
-            "defis": dict(DEFIS_VIDE)}
+            "defis": dict(DEFIS_VIDE), "santa_fait": False, "skin_noel": False, "skin_noel_actif": False}
 STATS = {"bouclier": 0, "cadence": 8, "degats": 1.0, "perfo": 0, "hack": 1.0, "potion": 0, "chrono": 0}
 LASER = {"main": SKINS_LASER[0][3], "trail": SKINS_LASER[0][4]}
 MISSION = {"drones": 0, "recompense": None, "versee": False, "duree": 1, "defis_ok": []}      # suivi de la mission en cours
@@ -9707,6 +9888,9 @@ def charger_boutique():
         BOUTIQUE["faits"] = [n for n in d.get("faits", []) if isinstance(n, int)]
         BOUTIQUE["etoiles"] = {k: v for k, v in d.get("etoiles", {}).items() if isinstance(v, int) and 1 <= v <= 3}
         BOUTIQUE["defis"] = _defis_depuis_sauvegarde(d.get("defis"))
+        BOUTIQUE["santa_fait"] = d.get("santa_fait") is True               # mission Santa's Secret déjà accomplie (récompenses reçues)
+        BOUTIQUE["skin_noel"] = d.get("skin_noel") is True                 # skin « Commando du Père Noël » débloqué
+        BOUTIQUE["skin_noel_actif"] = BOUTIQUE["skin_noel"] and d.get("skin_noel_actif") is True
     except Exception as e:
         print(f"⚠️ Boutique illisible : {e}")
     if statut == "ancien":
@@ -13223,7 +13407,9 @@ async def main():
             elif TRANS["phase"] == 2 and _ecoule >= DUREE_REVELER * 1000.0:
                 TRANS["actif"] = False
 
-        if etat_actuel == ETAT_MENU and clic_detecte:
+        if etat_actuel == ETAT_MENU and SANTA.get("modal") and clic_detecte:
+            _santa_modal_clic(clic_x, clic_y)
+        elif etat_actuel == ETAT_MENU and clic_detecte:
             if rect_bouton_jouer.collidepoint(clic_x, clic_y):
                 lancer_transition(("commencer",))
             elif rect_bouton_aide.collidepoint(clic_x, clic_y):
@@ -13249,7 +13435,9 @@ async def main():
             elif rect_icone_devil.collidepoint(clic_x, clic_y):
                 lancer_transition(("devil",))
             elif rect_icone_santa.collidepoint(clic_x, clic_y):
-                if santa_disponible():
+                if BOUTIQUE.get("santa_fait"):
+                    SANTA["modal"] = True                              # mission déjà accomplie : plus de rejouer, on gère le skin
+                elif santa_disponible():
                     lancer_transition(("santa",))
                 else:
                     SANTA["toast_t"] = _time.time()                     # mission pas encore ouverte : petit message
@@ -13642,6 +13830,7 @@ async def main():
 
             dessiner_icone_santa()                                               # mission spéciale de Noël
             dessiner_toast_santa()
+            dessiner_modal_santa()
 
             if IS_WEB:
                 cx_t, cy_t = rect_icone_classement.center
