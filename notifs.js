@@ -158,6 +158,35 @@
     }).catch(function () {});
   };
 
+  // Invitation à activer les rappels : une petite carte, au plus 2 fois par joueur (à 3 jours d'écart).
+  function invitation() {
+    try {
+      if (!supporte() || N.etat() !== "inactif" || Notification.permission === "denied") { return; }
+      if (document.visibilityState !== "visible" || document.getElementById("flex-notif-invit")) { return; }
+      var n = parseInt(lire("flex_notif_inv") || "0", 10);
+      var dernier = parseInt(lire("flex_notif_inv_t") || "0", 10);
+      if (n >= 2 || (n >= 1 && Date.now() - dernier < 3 * 86400000)) { return; }
+      var avantNoel = Date.now() / 1000 < 1798153200;   // ouverture de Santa's Secret : 25 décembre 2026, 00h Paris
+      var c = document.createElement("div");
+      c.id = "flex-notif-invit";
+      c.style.cssText = "position:fixed;left:50%;top:10px;transform:translateX(-50%);width:min(92%,420px);" +
+        "box-sizing:border-box;padding:12px 14px;border-radius:12px;background:rgba(8,10,28,.96);" +
+        "border:1px solid #00e5ff;box-shadow:0 0 16px rgba(0,229,255,.45);color:#fff;" +
+        "font:600 14px/1.35 sans-serif;z-index:2147483646;text-align:center;";
+      c.innerHTML = "<div style='margin-bottom:10px'>" +
+        (avantNoel ? "🎅 La mission <b>Santa's Secret</b> s'ouvre le 25 décembre ! Veux-tu un rappel ?"
+                   : "📲 Veux-tu des rappels pour tes missions et tes défis ?") + "</div>" +
+        "<button id='flex-inv-oui' style='margin:0 6px;padding:8px 16px;border-radius:8px;border:0;background:#00e5ff;color:#000;font:700 14px sans-serif'>Oui, me rappeler</button>" +
+        "<button id='flex-inv-non' style='margin:0 6px;padding:8px 16px;border-radius:8px;border:1px solid #888;background:transparent;color:#ccc;font:600 14px sans-serif'>Plus tard</button>";
+      document.body.appendChild(c);
+      ecrire("flex_notif_inv", String(n + 1)); ecrire("flex_notif_inv_t", String(Date.now()));
+      function fermer() { try { c.remove(); } catch (e) {} }
+      document.getElementById("flex-inv-oui").onclick = function () { fermer(); N.activer(); };
+      document.getElementById("flex-inv-non").onclick = fermer;
+    } catch (e) {}
+  }
+  setTimeout(invitation, 30000);
+
   // À chaque lancement : on renouvelle l'adresse de notification (elle change parfois), sans rien afficher.
   setTimeout(function () {
     if (N.etat() !== "actif") { return; }
