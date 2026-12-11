@@ -22,6 +22,7 @@ try {
     appId: "1:62235176856:web:eef7cda18333fe1a3645ed"
   });
   var messaging = firebase.messaging();
+  var sdkOk = true;
   // Messages « données seulement » (ceux que enverra le programme automatique) : on affiche nous-mêmes.
   // Les messages avec un bloc "notification" (test depuis la console Firebase) sont déjà affichés par Firebase.
   messaging.onBackgroundMessage(function (p) {
@@ -36,6 +37,22 @@ try {
     });
   });
 } catch (e) { /* pas de notifications cette fois, le jeu marche quand même */ }
+
+// Filet de sécurité : si le SDK Firebase n'a pas pu se charger, on affiche nous-mêmes la notification reçue.
+self.addEventListener("push", function (e) {
+  if (typeof sdkOk !== "undefined" && sdkOk) { return; }
+  var p = {};
+  try { p = e.data ? e.data.json() : {}; } catch (x) {}
+  var n = p.notification || {};
+  var d = p.data || {};
+  e.waitUntil(self.registration.showNotification(n.title || d.titre || "Flex Cyberpunk", {
+    body: n.body || d.texte || "",
+    icon: "pwa-icon-192.png",
+    badge: "pwa-icon-192.png",
+    tag: d.tag || "flex",
+    data: { url: d.url || "./?source=notif" }
+  }));
+});
 
 self.addEventListener("notificationclick", function (e) {
   if (e.notification.data && e.notification.data.FCM_MSG) { return; }   // géré par Firebase

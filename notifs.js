@@ -84,8 +84,15 @@
       .then(function () { return etape("messagerie", 15000, chargerMessaging); })
       .then(function () { return etape("service-worker", 20000, serviceWorkerPret); })
       .then(function (reg) {
-        return etape("adresse", 25000, function () {
-          return firebase.messaging().getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
+        // La toute première demande peut être lente sur une connexion mobile : 45 s, puis un 2e essai automatique.
+        function demander() {
+          return etape("adresse", 45000, function () {
+            return firebase.messaging().getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
+          });
+        }
+        return demander().catch(function (e) {
+          if (String((e && e.message) || e) !== "delai") { throw e; }
+          return demander();
         });
       });
   }
@@ -114,6 +121,16 @@
       return enregistrer(tok).then(function () {
         ecrire(FLAG, "1"); ecrire(TOK, tok);
         toast("Rappels activés ✅", true);
+        // Vraie notification Android tout de suite : si elle apparaît, l'affichage fonctionne sur ce téléphone.
+        navigator.serviceWorker.ready.then(function (r) {
+          return r.showNotification("Flex Cyberpunk", {
+            body: "Rappels activés. On se retrouve bientôt, runner 😈",
+            icon: "pwa-icon-192.png", badge: "pwa-icon-192.png", tag: "flex-bienvenue",
+            data: { url: "./?source=notif" }
+          });
+        }).catch(function (e) {
+          toast("Affichage des notifications impossible (" + ((e && (e.name || e.message)) || e) + ")", false);
+        });
       });
     }).catch(function (e) {
       var m = String((e && (e.code || e.message)) || e);
