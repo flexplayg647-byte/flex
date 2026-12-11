@@ -1,0 +1,38 @@
+name: Notifications Flex
+on:
+  schedule:
+    # Heures UTC : couvre 8 h-10 h (matin de Noël) et 17 h-22 h (soirées) à Paris, hiver comme été
+    - cron: "10 7-9,16-21 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "simulation = ne rien envoyer, juste compter | manuel = envoyer le titre/texte ci-dessous à TOUS | auto = comme le programme automatique"
+        type: choice
+        options: [simulation, manuel, auto]
+        default: simulation
+      titre:
+        description: "Titre (mode manuel)"
+        required: false
+      texte:
+        description: "Texte (mode manuel)"
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: notifs
+  cancel-in-progress: false
+jobs:
+  envoi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install firebase-admin
+      - run: python envoyer_notifs.py
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          MODE: ${{ github.event.inputs.mode || 'auto' }}
+          TITRE: ${{ github.event.inputs.titre }}
+          TEXTE: ${{ github.event.inputs.texte }}
