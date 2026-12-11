@@ -1,15 +1,16 @@
 /* Notifications de Flex Cyberpunk (côté jeu).
    Le jeu appelle window.flexNotif.activer() / desactiver() depuis PARAMÈTRES.
-   Python lit window.flexNotif.etat() : "actif" | "demande" | "inactif" | "refuse" | "indispo". */
+   Python lit window.flexNotif.etat() : "actif" | "demande" | "inactif" | "refuse" | "indispo".
+   Un message s'affiche en bas de l'écran pour dire si ça a marché, ou à quelle étape ça a échoué. */
 (function () {
   "use strict";
   if (window.flexNotif) { return; }
 
-  // Clé publique « Web Push » (VAPID) : console Firebase > Paramètres du projet > Cloud Messaging > Certificats Web Push.
+  // Clé publique « Web Push » (VAPID) : console Firebase > Cloud Messaging > Certificats Web Push.
   var VAPID = "BPF_LDRQy_JFoeJY1A8wG8IHBATbDX_zB3TyUXTDK5ddsFEU-glJ-N5mQtJNVS6kuPMGAb2X95ngtNg2WfmCBfQ";
   var V = "10.14.1";
   var FLAG = "flex_notif", TOK = "flex_notif_tok";
-  var N = window.flexNotif = { busy: false, err: "", jeton: "" };
+  var N = window.flexNotif = { busy: false, err: "", etape: "", jeton: "" };
 
   function supporte() {
     return ("Notification" in window) && ("serviceWorker" in navigator) && ("PushManager" in window);
@@ -18,6 +19,36 @@
   function ecrire(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function effacer(k) { try { localStorage.removeItem(k); } catch (e) {} }
 
+  function toast(msg, ok) {
+    try {
+      var d = document.getElementById("flex-notif-toast");
+      if (!d) {
+        d = document.createElement("div");
+        d.id = "flex-notif-toast";
+        d.style.cssText = "position:fixed;left:50%;bottom:8%;transform:translateX(-50%);max-width:88%;" +
+          "padding:10px 16px;border-radius:10px;font:600 14px/1.35 sans-serif;color:#fff;z-index:2147483647;" +
+          "text-align:center;box-shadow:0 0 14px rgba(0,0,0,.6);pointer-events:none;";
+        document.body.appendChild(d);
+      }
+      d.style.background = ok ? "rgba(0,120,70,.95)" : "rgba(170,30,50,.95)";
+      d.textContent = msg;
+      d.style.display = "block";
+      clearTimeout(d._t);
+      d._t = setTimeout(function () { d.style.display = "none"; }, ok ? 4000 : 12000);
+    } catch (e) {}
+  }
+
+  // Une étape qui ne répond pas au bout de ms millisecondes devient une erreur claire.
+  function etape(nom, ms, fn) {
+    N.etape = nom;
+    return new Promise(function (ok, ko) {
+      var t = setTimeout(function () { ko(new Error("delai")); }, ms);
+      var p;
+      try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
+      p.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); ko(e); });
+    });
+  }
+
   N.etat = function () {
     if (!supporte()) { return "indispo"; }
     if (Notification.permission === "denied") { return "refuse"; }
@@ -25,12 +56,10 @@
     return (lire(FLAG) === "1" && Notification.permission === "granted") ? "actif" : "inactif";
   };
 
-  function attendreFirebase(ms) {
-    return new Promise(function (ok, ko) {
-      var t0 = Date.now();
+  function attendreFirebase() {
+    return new Promise(function (ok) {
       (function boucle() {
         if (window.firebase && firebase.apps && firebase.apps.length) { ok(); return; }
-        if (Date.now() - t0 > ms) { ko(new Error("firebase-absent")); return; }
         setTimeout(boucle, 200);
       })();
     });
@@ -41,41 +70,62 @@
       var s = document.createElement("script");
       s.src = "https://www.gstatic.com/firebasejs/" + V + "/firebase-messaging-compat.js";
       s.onload = function () { ok(); };
-      s.onerror = function () { ko(new Error("script-messaging")); };
+      s.onerror = function () { ko(new Error("script")); };
       document.head.appendChild(s);
     });
   }
+  function serviceWorkerPret() {
+    return navigator.serviceWorker.getRegistration().then(function (r) {
+      return r || navigator.serviceWorker.register("sw.js");
+    }).then(function () { return navigator.serviceWorker.ready; });
+  }
   function obtenirJeton() {
-    if (VAPID.indexOf("COLLE") === 0) { return Promise.reject(new Error("cle-vapid-manquante")); }
-    return attendreFirebase(15000).then(chargerMessaging).then(function () {
-      return navigator.serviceWorker.ready;
-    }).then(function (reg) {
-      return firebase.messaging().getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
-    });
+    return etape("firebase", 15000, attendreFirebase)
+      .then(function () { return etape("messagerie", 15000, chargerMessaging); })
+      .then(function () { return etape("service-worker", 20000, serviceWorkerPret); })
+      .then(function (reg) {
+        return etape("adresse", 25000, function () {
+          return firebase.messaging().getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
+        });
+      });
   }
   function enregistrer(tok) {
-    var uid = "";
-    try { uid = (firebase.auth().currentUser || {}).uid || ""; } catch (e) {}
-    return firebase.firestore().collection("notif_tokens").doc(tok).set({
-      t: tok, uid: uid, l: "fr", maj: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(function (e) { N.err = "enregistrement:" + ((e && e.code) || e); });
+    return etape("base-de-donnees", 15000, function () {
+      var uid = "";
+      try { uid = (firebase.auth().currentUser || {}).uid || ""; } catch (e) {}
+      return firebase.firestore().collection("notif_tokens").doc(tok).set({
+        t: tok, uid: uid, l: "fr", maj: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
   }
 
   N.activer = function () {
     if (N.busy) { return; }
-    N.busy = true; N.err = "";
+    N.busy = true; N.err = ""; N.etape = "autorisation";
     var p;
     try { p = supporte() ? Notification.requestPermission() : Promise.reject(new Error("non-supporte")); }
     catch (e) { p = Promise.reject(e); }
-    Promise.resolve(p).then(function (perm) {
+    etape("autorisation", 90000, function () { return p; }).then(function (perm) {
       if (perm !== "granted") { throw new Error("refuse"); }
       return obtenirJeton();
     }).then(function (tok) {
       if (!tok) { throw new Error("pas-de-jeton"); }
-      N.jeton = tok; ecrire(FLAG, "1"); ecrire(TOK, tok);
-      return enregistrer(tok);
+      N.jeton = tok;
+      return enregistrer(tok).then(function () {
+        ecrire(FLAG, "1"); ecrire(TOK, tok);
+        toast("Rappels activés ✅", true);
+      });
     }).catch(function (e) {
-      N.err = String((e && e.message) || e); effacer(FLAG);
+      var m = String((e && (e.code || e.message)) || e);
+      N.err = N.etape + ":" + m;
+      effacer(FLAG);
+      if (m === "refuse") {
+        toast("Notifications refusées. Autorise-les pour Flex Cyberpunk dans les réglages Android.", false);
+      } else if (m === "non-supporte") {
+        toast("Ce téléphone ne gère pas les notifications du jeu.", false);
+      } else {
+        toast("Rappels : échec à l'étape « " + N.etape + " » (" + m + ")", false);
+      }
     }).then(function () { N.busy = false; });
   };
 
@@ -83,7 +133,7 @@
     var tok = lire(TOK);
     effacer(FLAG); effacer(TOK);
     if (!tok) { return; }
-    attendreFirebase(8000).then(chargerMessaging).then(function () {
+    attendreFirebase().then(chargerMessaging).then(function () {
       return Promise.all([
         firebase.firestore().collection("notif_tokens").doc(tok).delete().catch(function () {}),
         firebase.messaging().deleteToken().catch(function () {})
@@ -91,7 +141,7 @@
     }).catch(function () {});
   };
 
-  // À chaque lancement : on renouvelle l'adresse de notification (elle change parfois) et la date « vu pour la dernière fois ».
+  // À chaque lancement : on renouvelle l'adresse de notification (elle change parfois), sans rien afficher.
   setTimeout(function () {
     if (N.etat() !== "actif") { return; }
     obtenirJeton().then(function (tok) {
