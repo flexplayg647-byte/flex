@@ -3637,7 +3637,7 @@ def _sm_placer_aim(x, y):
 
 
 def santa_evenement(event):
-    if not SM or SANTA["zone"] != "maison" or SM.get("phase") in ("cine", "fin") or SM.get("confirm"):
+    if not SM or SANTA["zone"] != "maison" or SM.get("phase") in ("cine", "fin") or SM.get("confirm") or SM.get("pause"):
         return
     if event.type not in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
         return
@@ -4261,42 +4261,48 @@ def _santa_test_outils():
 
 
 def _santa_modal_rects():
+    k = _sm_k()
     cx, cy = LARGEUR // 2, HAUTEUR // 2
     cles = ("skin", "rejouer", "reinit", "fermer") if _santa_test_outils() else ("skin", "fermer")
-    p = pygame.Rect(cx - 380, cy - (310 + len(cles) * 76) // 2, 760, 310 + len(cles) * 76)
-    b, y = {}, p.y + 268
+    pas, bh = int(70 * k), int(58 * k)
+    haut = int(250 * k) + len(cles) * pas
+    p = pygame.Rect(cx - int(380 * k), max(6, cy - haut // 2), int(760 * k), haut)
+    b, y = {}, p.y + int(226 * k)
     for cle in cles:
-        b[cle] = pygame.Rect(cx - 300, y, 600, 64)
-        y += 76
+        b[cle] = pygame.Rect(cx - int(300 * k), y, int(600 * k), bh)
+        y += pas
     return p, b
 
 
 def dessiner_modal_santa():
     if not SANTA.get("modal"):
         return
+    k = _sm_k()
     p, b = _santa_modal_rects()
     veil = _SA_HUD.get("veil_modal")
-    if veil is None:
+    if veil is None or veil.get_size() != (LARGEUR, HAUTEUR):
         veil = _SA_HUD["veil_modal"] = pygame.Surface((LARGEUR, HAUTEUR))
         veil.fill((0, 0, 0))
         veil.set_alpha(160)
     ecran.blit(veil, (0, 0))
-    pygame.draw.rect(ecran, (14, 18, 40), p, 0, border_radius=22)
-    pygame.draw.rect(ecran, ROUGE_ALERTE, p, 3, border_radius=22)
-    t = _sa_hud_texte("md_t", _sm_police(70), "MISSION ACCOMPLIE", (255, 226, 140))
-    ecran.blit(t, (p.centerx - t.get_width() // 2, p.y + 26))
+    pygame.draw.rect(ecran, (14, 18, 40), p, 0, border_radius=int(22 * k))
+    pygame.draw.rect(ecran, ROUGE_ALERTE, p, 3, border_radius=int(22 * k))
+    t = _sa_hud_texte(("md_t", int(k * 100)), _sm_police(int(66 * k)), "MISSION ACCOMPLIE", (255, 226, 140))
+    ecran.blit(t, (p.centerx - t.get_width() // 2, p.y + int(22 * k)))
+    taille = int(130 * k)
     try:
         _skin_noel_img()
-        ecran.blit(pygame.transform.smoothscale(_SKIN_NOEL["grand"], (140, 140)), (p.x + 50, p.y + 100))
+        ecran.blit(pygame.transform.smoothscale(_SKIN_NOEL["grand"], (taille, taille)), (p.x + int(50 * k), p.y + int(88 * k)))
     except Exception:
         pass
     portee = bool(BOUTIQUE.get("skin_noel_actif"))
     l1 = _sa_hud_texte("md_1", police_jeu, "Tu as volé les cadeaux du Père Noël !", BLANC_NEON)
     l2 = _sa_hud_texte("md_2", police_petite, "Skin « %s »" % SKIN_NOEL_NOM, (255, 214, 120))
     l3 = _sa_hud_texte(("md_3", portee), police_petite, "Tu le portes actuellement." if portee else "Tu ne le portes pas pour le moment.", (190, 200, 230))
-    ecran.blit(l1, (p.x + 220, p.y + 110))
-    ecran.blit(l2, (p.x + 220, p.y + 160))
-    ecran.blit(l3, (p.x + 220, p.y + 192))
+    xt = p.x + int(50 * k) + taille + int(24 * k)
+    ecran.blit(l1, (xt, p.y + int(96 * k)))
+    ecran.blit(l2, (xt, p.y + int(140 * k)))
+    ecran.blit(l3, (xt, p.y + int(170 * k)))
     nom = {"skin": "RETIRER LE SKIN" if portee else "PORTER LE SKIN", "fermer": "FERMER", "rejouer": "REJOUER (TEST)", "reinit": "RÉINITIALISER (TEST)"}
     col = {"skin": VERT_FLUO, "fermer": ROUGE_ALERTE, "rejouer": CYAN_NEON, "reinit": JAUNE_CYBER}
     for cle, r in b.items():
@@ -4320,7 +4326,8 @@ def _santa_modal_clic(x, y):
 
 
 def _sm_fin_jouer(z, now):
-    """Écran « MISSION ACCOMPLIE » : statistiques, récompenses (pièces + skin), bouton pour porter le skin, retour au menu."""
+    """Écran « MISSION ACCOMPLIE » (s'adapte à la taille de l'écran) : statistiques, récompenses, skin, MENU PRINCIPAL."""
+    k = _sm_k()
     f = SM["fin"]
     t = now - f["t0"]
     c = SM["cine"]
@@ -4339,67 +4346,70 @@ def _sm_fin_jouer(z, now):
             fl[1], fl[0] = -4.0, random.uniform(0, LARGEUR)
         ecran.fill((236, 243, 255), (int(fl[0]), int(fl[1]), fl[4], fl[4]))
     al = min(1.0, t / 0.8)
-    pw, ph = 920, 790
-    px, py = LARGEUR // 2 - pw // 2, max(8, HAUTEUR // 2 - ph // 2) + int((1 - al) * 40)
-    pygame.draw.rect(ecran, (14, 18, 40), (px, py, pw, ph), 0, border_radius=24)
-    pygame.draw.rect(ecran, ROUGE_ALERTE, (px, py, pw, ph), 4, border_radius=24)
-    for k in range(int(pw // 36)):                                      # guirlande en haut du panneau
-        pygame.draw.circle(ecran, _NOEL_AMPOULES[k % 4], (px + 24 + k * 36, py + 14 + int(math.sin(k * 0.9) * 4)), 6)
-    titre = _sa_hud_texte("fin_titre", _sm_police(96), "MISSION ACCOMPLIE", (255, 226, 140))
-    ecran.blit(titre, (LARGEUR // 2 - titre.get_width() // 2, py + 40))
-    noel = _sa_hud_texte("fin_noel", _sm_police(60), "Joyeux Noël à toi !", (255, 110, 120))
-    ecran.blit(noel, (LARGEUR // 2 - noel.get_width() // 2, py + 118))
+    pw, ph = int(min(LARGEUR - 24, 920 * k)), int(min(HAUTEUR - 16, 790 * k))
+    px, py = LARGEUR // 2 - pw // 2, max(8, HAUTEUR // 2 - ph // 2) + int((1 - al) * 30)
+    pygame.draw.rect(ecran, (14, 18, 40), (px, py, pw, ph), 0, border_radius=int(24 * k))
+    pygame.draw.rect(ecran, ROUGE_ALERTE, (px, py, pw, ph), 4, border_radius=int(24 * k))
+    for i in range(int(pw // 36)):                                      # guirlande en haut du panneau
+        pygame.draw.circle(ecran, _NOEL_AMPOULES[i % 4], (px + 24 + i * 36, py + 12 + int(math.sin(i * 0.9) * 4)), 6)
+    kk = int(k * 100)
+    titre = _sa_hud_texte(("fin_titre", kk), _sm_police(int(96 * k)), "MISSION ACCOMPLIE", (255, 226, 140))
+    ecran.blit(titre, (LARGEUR // 2 - titre.get_width() // 2, py + int(34 * k)))
+    noel = _sa_hud_texte(("fin_noel", kk), _sm_police(int(58 * k)), "Joyeux Noël à toi !", (255, 110, 120))
+    ecran.blit(noel, (LARGEUR // 2 - noel.get_width() // 2, py + int(108 * k)))
     temps = int((SM["t_fin"] - (SM.get("t_debut") or SM["t_fin"])))
     lignes = ["Cadeaux volés : %d / %d" % (SM["nb_cadeaux"], max(1, len(SM["cadeaux"]))), "Temps : %d min %02d s" % (temps // 60, temps % 60),
               "Ennemis éliminés : %d" % SM["kills"]]
-    y = py + 192
+    y = py + int(170 * k)
     for l in lignes:
         s = _sa_hud_texte(("fin_l", l), police_jeu, l, BLANC_NEON)
         ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y))
-        y += 46
+        y += int(42 * k)
     if SM["nice"]:
         s = _sa_hud_texte("fin_nice", police_petite, "NICE LIST : tu n'as pas réveillé le Père Noël avant la fin !", (120, 255, 150))
-        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y + 4))
+        ecran.blit(s, (LARGEUR // 2 - s.get_width() // 2, y + 2))
     # ----- récompenses
-    y0 = py + 400
-    pygame.draw.line(ecran, (70, 82, 140), (px + 40, y0 - 14), (px + pw - 40, y0 - 14), 2)
+    y0 = py + int(352 * k)
+    pygame.draw.line(ecran, (70, 82, 140), (px + 40, y0 - 10), (px + pw - 40, y0 - 10), 2)
     if t > 1.0:
         if not f.get("son"):
             f["son"] = True
             if not r_["deja"]:
                 _sm_jouer("cadeau", 1.0)
+        taille = int(160 * k)
         try:
             _skin_noel_img()
-            ecran.blit(_SKIN_NOEL["grand"], (px + 70, y0 + 10))
+            ecran.blit(pygame.transform.smoothscale(_SKIN_NOEL["grand"], (taille, taille)), (px + int(60 * k), y0 + int(8 * k)))
         except Exception:
             pass
-        xt = px + 290
+        xt = px + int(60 * k) + taille + int(30 * k)
         if r_["deja"]:
             s = _sa_hud_texte("fin_deja", police_jeu, "Récompenses déjà reçues", (190, 200, 230))
-            ecran.blit(s, (xt, y0 + 70))
+            ecran.blit(s, (xt, y0 + int(60 * k)))
         else:
-            k = min(1.0, (t - 1.0) / 1.6)
-            n = int(r_["pieces"] * k)
-            s = _sm_police(64).render("+ %s PIÈCES" % "{:,}".format(n).replace(",", " "), True, (255, 214, 90))
-            ecran.blit(s, (xt, y0 + 6))
+            n = int(r_["pieces"] * min(1.0, (t - 1.0) / 1.6))
+            s = _sm_police(int(62 * k)).render("+ %s PIÈCES" % "{:,}".format(n).replace(",", " "), True, (255, 214, 90))
+            ecran.blit(s, (xt, y0 + int(2 * k)))
             tot = _sa_hud_texte(("fin_tot", BOUTIQUE["pieces"]), police_petite, "Tu as maintenant %s pièces" % "{:,}".format(BOUTIQUE["pieces"]).replace(",", " "), (200, 210, 235))
-            ecran.blit(tot, (xt, y0 + 80))
+            ecran.blit(tot, (xt, y0 + int(66 * k)))
             if r_["skin_nouveau"]:
                 a = _sa_hud_texte("fin_sk1", police_jeu, "SKIN DÉBLOQUÉ !", (120, 255, 150))
                 b = _sa_hud_texte("fin_sk2", police_jeu, "« %s »" % SKIN_NOEL_NOM, BLANC_NEON)
-                ecran.blit(a, (xt, y0 + 124))
-                ecran.blit(b, (xt, y0 + 168))
-    # ----- boutons
+                ecran.blit(a, (xt, y0 + int(106 * k)))
+                ecran.blit(b, (xt, y0 + int(146 * k)))
+    # ----- boutons : porter le skin / MENU PRINCIPAL (toujours visibles, en bas du panneau)
     portee = bool(BOUTIQUE.get("skin_noel_actif"))
-    ry = py + ph - 100
+    bh = int(62 * k)
+    ry = py + ph - bh - int(22 * k)
+    bw = int(min(400 * k, (pw - 120) / 2))
     if BOUTIQUE.get("skin_noel"):
-        r_skin = pygame.Rect(px + 40, ry, 400, 64)
-        r_menu = pygame.Rect(px + pw - 440, ry, 400, 64)
+        r_skin = pygame.Rect(px + 40, ry, bw, bh)
+        r_menu = pygame.Rect(px + pw - 40 - bw, ry, bw, bh)
         bouton_neon(r_skin, CYAN_NEON, "SKIN PORTÉ : OUI" if portee else "SKIN PORTÉ : NON", police_bouton)
     else:
         r_skin = None
-        r_menu = pygame.Rect(LARGEUR // 2 - 200, ry, 400, 64)
-    bouton_neon(r_menu, VERT_FLUO, "RETOUR AU MENU", police_bouton)
+        r_menu = pygame.Rect(LARGEUR // 2 - bw // 2, ry, bw, bh)
+    bouton_neon(r_menu, VERT_FLUO, "MENU PRINCIPAL", police_bouton)
     if t > 0.6 and clic_detecte:
         if r_skin is not None and r_skin.collidepoint(clic_x, clic_y):
             skin_noel_basculer()
@@ -4436,6 +4446,84 @@ def _sm_dialogue_sortie(z, now):
             SANTA["cd"] = now + 1.0
 
 
+# ==================== MENU PAUSE DE LA MISSION + écrans adaptés à la taille de l'écran ====================
+def _sm_k():
+    """Facteur d'échelle de l'interface de la mission : 1.0 sur un grand écran, plus petit sur un téléphone (rien ne sort de l'écran)."""
+    return min(1.0, HAUTEUR / 820.0)
+
+
+def _sm_decaler_temps(d):
+    """Après une pause de d secondes, tous les chronomètres de la mission reprennent là où ils s'étaient arrêtés."""
+    for cle in ("degat_t", "msg_t", "t_tr", "zz_t", "reveil_t", "shake_t", "flash_t", "t_debut", "flow_t"):
+        if SM.get(cle) is not None and SM[cle] > 0:
+            SM[cle] += d
+    if SM.get("mort_t", -9.0) >= 0:
+        SM["mort_t"] += d
+    SANTA["cd"] += d
+    for f in SM.get("fx", []):
+        f[2] += d
+
+
+def _sm_pause_ouvrir(now):
+    SM["pause"], SM["pause_t"], SM["pause_conf"] = True, now, False
+    SM["tir"], SM["viser"], SM["id_tir"], SM["id_viser"], SM["id_aim"], SM["aim_actif"] = False, False, None, None, None, False
+    SM["aim_kx"], SM["aim_ky"] = 0.0, 0.0
+
+
+def _sm_pause_reprendre(now):
+    SM["pause"] = False
+    _sm_decaler_temps(max(0.0, now - SM["pause_t"]))
+
+
+def _sm_pause_dessiner(z, now):
+    """Fenêtre PAUSE : Reprendre, Paramètres, Quitter la mission (avec confirmation). Le jeu est figé derrière."""
+    k = _sm_k()
+    veil = _SA_HUD.get("veil_pause")
+    if veil is None or veil.get_size() != (LARGEUR, HAUTEUR):
+        veil = _SA_HUD["veil_pause"] = pygame.Surface((LARGEUR, HAUTEUR))
+        veil.fill((0, 0, 0))
+        veil.set_alpha(150)
+    ecran.blit(veil, (0, 0))
+    cx = LARGEUR // 2
+    ph = int(470 * k)
+    p = pygame.Rect(cx - int(330 * k), HAUTEUR // 2 - ph // 2, int(660 * k), ph)
+    pygame.draw.rect(ecran, (14, 18, 40), p, 0, border_radius=int(22 * k))
+    pygame.draw.rect(ecran, ROUGE_ALERTE, p, 3, border_radius=int(22 * k))
+    bw, bh, pas = int(520 * k), int(62 * k), int(78 * k)
+    if SM.get("pause_conf"):
+        t1 = _sa_hud_texte(("pz1", int(k * 100)), _sm_police(int(54 * k)), "QUITTER LA MISSION ?", (255, 226, 140))
+        t2 = _sa_hud_texte(("pz2", int(k * 100)), police_petite, "Ta progression dans cette mission sera perdue.", (200, 210, 235))
+        ecran.blit(t1, (cx - t1.get_width() // 2, p.y + int(40 * k)))
+        ecran.blit(t2, (cx - t2.get_width() // 2, p.y + int(118 * k)))
+        oui = pygame.Rect(cx - bw // 2, p.y + int(200 * k), bw, bh)
+        non = pygame.Rect(cx - bw // 2, p.y + int(200 * k) + pas, bw, bh)
+        bouton_neon(oui, ROUGE_ALERTE, "OUI, QUITTER", police_bouton)
+        bouton_neon(non, VERT_FLUO, "NON, CONTINUER", police_bouton)
+        if clic_detecte and now - SM["pause_t0"] > 0.25:
+            if oui.collidepoint(clic_x, clic_y):
+                parc_liberer()
+                lancer_transition(("etat", ETAT_MENU))
+            elif non.collidepoint(clic_x, clic_y):
+                SM["pause_conf"], SM["pause_t0"] = False, now
+        return
+    t = _sa_hud_texte(("pz0", int(k * 100)), _sm_police(int(72 * k)), "PAUSE", (255, 226, 140))
+    ecran.blit(t, (cx - t.get_width() // 2, p.y + int(30 * k)))
+    b1 = pygame.Rect(cx - bw // 2, p.y + int(124 * k), bw, bh)
+    b2 = pygame.Rect(cx - bw // 2, p.y + int(124 * k) + pas, bw, bh)
+    b3 = pygame.Rect(cx - bw // 2, p.y + int(124 * k) + 2 * pas, bw, bh)
+    bouton_neon(b1, VERT_FLUO, "REPRENDRE", police_bouton)
+    bouton_neon(b2, VIOLET_CYBER, "PARAMÈTRES", police_bouton)
+    bouton_neon(b3, ROUGE_ALERTE, "QUITTER LA MISSION", police_bouton)
+    if clic_detecte and now - SM["pause_t0"] > 0.25:
+        if b1.collidepoint(clic_x, clic_y):
+            _sm_pause_reprendre(now)
+        elif b2.collidepoint(clic_x, clic_y):
+            SM["pause_t0"] = now
+            lancer_transition(("params", ETAT_PARC))                    # les réglages s'ouvrent ; en les fermant on revient ici
+        elif b3.collidepoint(clic_x, clic_y):
+            SM["pause_conf"], SM["pause_t0"] = True, now
+
+
 def jouer_santa():
     z = _SA_ZONES.get(SANTA["zone"])
     now = _time.time()
@@ -4446,13 +4534,16 @@ def jouer_santa():
     if z is not None and phase == "fin":                                # écran « MISSION ACCOMPLIE »
         _sm_fin_jouer(z, now)
         return
-    if z is None or (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y) and not SM.get("confirm")) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
+    if z is None:
         parc_liberer()
         lancer_transition(("etat", ETAT_MENU))
         return
+    if not SM.get("pause") and not SM.get("confirm") and ((clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]):
+        _sm_pause_ouvrir(now)                                           # le bouton « II » (ou Échap) ouvre le menu pause
+        SM["pause_t0"] = now
     dt = min(0.05, max(0.001, clock.get_time() / 1000.0))
     maison = z["nom"] == "maison"
-    vivant = SM.get("mort_t", -9.0) < 0 and not SM.get("confirm")
+    vivant = SM.get("mort_t", -9.0) < 0 and not SM.get("confirm") and not SM.get("pause")
     # le déplacement suit le TEMPS (et non le nombre d'images) : même vitesse à 30 ou à 60 images par seconde
     f = min(2.6, max(0.5, clock.get_time() / 16.667))
     dx = dy = 0.0
@@ -4500,7 +4591,7 @@ def jouer_santa():
                 SANTA["cd"] = now + 6.0
                 lancer_transition(("santa_zone", so["vers"], so["arrivee"]))
                 break
-    if maison and not SM.get("confirm"):
+    if maison and not SM.get("confirm") and not SM.get("pause"):
         santa_mission_maj(z, dt, now)                                   # ennemis, tirs, cadeaux, Père Noël
         if SM["phase"] == "cine":                                       # le joueur vient de monter dans le traîneau
             _sm_cine_jouer(z, now)
@@ -4558,10 +4649,12 @@ def jouer_santa():
     DRAW.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
     DRAW.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
     DRAW.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
-    bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
+    bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "II", police_bouton)
     santa_mission_hud(z, now)
     if maison and SM.get("confirm"):
         _sm_dialogue_sortie(z, now)
+    if SM.get("pause"):
+        _sm_pause_dessiner(z, now)
 
 
 # ---------- icône du menu (visible dès maintenant ; verrouillée avant le 25 décembre) ----------
@@ -6541,7 +6634,7 @@ def chemin_donnees(nom):
 # ==================== PROTECTION DU JEU (dissuasion) ====================
 # Empreinte du code officiel : calculée à la livraison. Si main.py est modifié, le jeu affiche « VERSION MODIFIÉE ».
 # (Tu modifies toi-même le code ? Lance le jeu, copie « Empreinte actuelle » affichée dans la console, colle-la ci-dessous.)
-EMPREINTE_OFFICIELLE = "aa1d4f989d582e431cf43396d4b53a0f74378725fa903c233e19815fb596a008"
+EMPREINTE_OFFICIELLE = "3b03c562330db306c1d234fc27f8a993220cab08d8af810911a70fe617a84626"
 
 
 def _empreinte_du_fichier():
@@ -9328,7 +9421,8 @@ rect_icone_install = pygame.Rect(580, 30, 70, 70)
 # Rangée d'icônes du menu : Infos passe à droite (à côté du Profil) ; à gauche les icônes présentes se serrent sans trou
 # (Online : Classement et Skins s'ajoutent ; sur Pygame elles n'existent pas, donc pas de vide)
 rect_icone_infos.x = rect_icone_profil.x - 90
-for _i, _r in enumerate([rect_icone_params] + ([rect_icone_classement, rect_icone_skins] if IS_WEB else [])
+rect_icone_params.x = rect_icone_profil.x - 180                    # Paramètres : à droite, juste à côté d'Infos (la place à gauche est pour les icônes des missions)
+for _i, _r in enumerate(([rect_icone_classement, rect_icone_skins] if IS_WEB else [])
                         + [rect_icone_defis, rect_icone_devil, rect_icone_santa, rect_icone_install]):
     _r.x = 40 + 90 * _i
 rect_recharger_photo = pygame.Rect(LARGEUR // 2 - 140, 280, 280, 45)
@@ -9675,6 +9769,8 @@ def traiter_tap_parametres(x, y):
                 sauvegarder_parametres()
                 if PAR["origine"] == ETAT_JEU:
                     lancer_transition(("retour_jeu",), DUREE_CHARGEMENT_RAPIDE)
+                elif PAR["origine"] == ETAT_PARC:
+                    lancer_transition(("retour_parc",), DUREE_CHARGEMENT_RAPIDE)      # retour dans la mission (menu pause)
                 else:
                     lancer_transition(("etat", ETAT_MENU))
             return
@@ -13335,7 +13431,7 @@ async def main():
                 if _cible is not None:
                     if _cible[0] in ("commencer", "parc", "arene", "multi", "niveau", "santa"):
                         DEVIL["actif"] = False               # on quitte le mode Devil
-                    if DEVIL["musique"] and _cible[0] not in ("rejouer", "suivant", "devil_niveau", "params", "retour_jeu"):
+                    if DEVIL["musique"] and _cible[0] not in ("rejouer", "suivant", "devil_niveau", "params", "retour_jeu", "retour_parc"):
                         devil_musique(False)                 # on quitte les missions : la musique normale revient
                     if _cible[0] == "etat":
                         etat_actuel = _cible[1]
@@ -13366,6 +13462,8 @@ async def main():
                         etat_actuel = ETAT_PARAMS
                     elif _cible[0] == "retour_jeu":
                         etat_actuel = ETAT_JEU
+                    elif _cible[0] == "retour_parc":
+                        etat_actuel = ETAT_PARC
                     elif _cible[0] == "commencer":
                         niveau_max_atteint = charger_progression()
                         defilement_niveaux = min(0, LARGEUR / 2 - NIVEAU_MARGE_GAUCHE - niveau_max_atteint * NIVEAU_NODE_ESPACEMENT)
