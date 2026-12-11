@@ -32,6 +32,7 @@ if ("serviceWorker" in navigator) {
 </script>
 <script src="install.js"></script>
 <script src="controls.js"></script>
+<script src="notifs.js"></script>
 """
 
 # validation du site chez la régie publicitaire Mondiad (propriété du site)
@@ -72,6 +73,14 @@ if "serviceWorker.register" not in html:
         html = re.sub(r"</body>", PIED + "</body>", html, count=1, flags=re.I)
     else:
         html = html + PIED
+# notifications : ajoutées aussi aux pages déjà modifiées par une ancienne version du script
+if 'src="notifs.js"' not in html:
+    if 'src="controls.js"' in html:
+        html = html.replace('<script src="controls.js"></script>', '<script src="controls.js"></script>\n<script src="notifs.js"></script>', 1)
+    elif re.search(r"</body>", html, re.I):
+        html = re.sub(r"</body>", '<script src="notifs.js"></script>\n</body>', html, count=1, flags=re.I)
+    else:
+        html = html + '\n<script src="notifs.js"></script>'
 if 'name="mnd-ver"' not in html:
     if re.search(r"</head>", html, re.I):
         html = re.sub(r"</head>", MONDIAD + "\n</head>", html, count=1, flags=re.I)

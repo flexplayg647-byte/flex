@@ -9482,6 +9482,11 @@ PARAM_DEFS = [
     ("vol_musique", "Volume musique", _liste_pct(0, 100, 10), 4),
     ("vol_effets", "Volume effets", _liste_pct(0, 100, 10), 10),
 ]
+if IS_WEB:
+    PARAM_DEFS += [
+        ("SECTION", "NOTIFICATIONS"),
+        ("notifs", "Rappels du jeu", ["Non", "Oui"], 0),
+    ]
 PARAM_OPTIONS = {d[0]: d[2] for d in PARAM_DEFS if len(d) == 4}
 PARAM_DEFAUT = {d[0]: d[3] for d in PARAM_DEFS if len(d) == 4}
 PARAMS = dict(PARAM_DEFAUT)
@@ -9610,6 +9615,37 @@ def appliquer_parametres(cle=None):
         appliquer_audio()
 
 
+def _notifs_etat():
+    """État des notifications côté navigateur : actif / demande / inactif / refuse / indispo."""
+    if not IS_WEB:
+        return "indispo"
+    try:
+        return str(_pfs.window.flexNotif.etat())
+    except Exception:
+        return "indispo"
+
+
+def _notifs_sync():
+    """Garde le réglage « Rappels du jeu » fidèle à la réalité (autorisation refusée, retirée, etc.)."""
+    if not IS_WEB or "notifs" not in PARAMS:
+        return
+    voulu = 1 if _notifs_etat() in ("actif", "demande") else 0
+    if PARAMS["notifs"] != voulu:
+        PARAMS["notifs"] = voulu
+        sauvegarder_parametres()
+
+
+def _notifs_appliquer(oui):
+    try:
+        f = _pfs.window.flexNotif
+        if oui:
+            f.activer()
+        else:
+            f.desactiver()
+    except Exception as e:
+        print(f"⚠️ Notifications : {e}")
+
+
 def changer_param(cle, delta):
     options = PARAM_OPTIONS[cle]
     i = PARAMS[cle] + delta
@@ -9619,6 +9655,8 @@ def changer_param(cle, delta):
         appliquer_parametres(cle)
         if cle == "resolution":
             PAR["redemarrer"] = True
+        if cle == "notifs":
+            _notifs_appliquer(PARAMS["notifs"] == 1)
         sauvegarder_parametres()
 
 
@@ -9777,6 +9815,7 @@ def traiter_tap_parametres(x, y):
 
 
 def dessiner_parametres():
+    _notifs_sync()
     dessiner_fond_menu()
     pw = min(780, LARGEUR - 40)
     px0 = LARGEUR // 2 - pw // 2
