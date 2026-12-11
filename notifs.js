@@ -158,14 +158,12 @@
     }).catch(function () {});
   };
 
-  // Invitation à activer les rappels : une petite carte, au plus 2 fois par joueur (à 3 jours d'écart).
+  // Invitation à activer les rappels : une petite carte à chaque lancement, tant que le joueur n'a pas activé les rappels.
   function invitation() {
     try {
       if (!supporte() || N.etat() !== "inactif" || Notification.permission === "denied") { return; }
       if (document.visibilityState !== "visible" || document.getElementById("flex-notif-invit")) { return; }
-      var n = parseInt(lire("flex_notif_inv") || "0", 10);
-      var dernier = parseInt(lire("flex_notif_inv_t") || "0", 10);
-      if (n >= 2 || (n >= 1 && Date.now() - dernier < 3 * 86400000)) { return; }
+      if (lire("flex_notif_inv_stop") === "1") { return; }   // le joueur a choisi « Ne plus me le proposer »
       var avantNoel = Date.now() / 1000 < 1798153200;   // ouverture de Santa's Secret : 25 décembre 2026, 00h Paris
       var c = document.createElement("div");
       c.id = "flex-notif-invit";
@@ -177,12 +175,13 @@
         (avantNoel ? "🎅 La mission <b>Santa's Secret</b> s'ouvre le 25 décembre ! Veux-tu un rappel ?"
                    : "📲 Veux-tu des rappels pour tes missions et tes défis ?") + "</div>" +
         "<button id='flex-inv-oui' style='margin:0 6px;padding:8px 16px;border-radius:8px;border:0;background:#00e5ff;color:#000;font:700 14px sans-serif'>Oui, me rappeler</button>" +
-        "<button id='flex-inv-non' style='margin:0 6px;padding:8px 16px;border-radius:8px;border:1px solid #888;background:transparent;color:#ccc;font:600 14px sans-serif'>Plus tard</button>";
+        "<button id='flex-inv-non' style='margin:0 6px;padding:8px 16px;border-radius:8px;border:1px solid #888;background:transparent;color:#ccc;font:600 14px sans-serif'>Plus tard</button>" +
+        "<div id='flex-inv-stop' style='margin-top:10px;font:500 12px sans-serif;color:#8a93a6;text-decoration:underline;cursor:pointer'>Ne plus me le proposer</div>";
       document.body.appendChild(c);
-      ecrire("flex_notif_inv", String(n + 1)); ecrire("flex_notif_inv_t", String(Date.now()));
       function fermer() { try { c.remove(); } catch (e) {} }
       document.getElementById("flex-inv-oui").onclick = function () { fermer(); N.activer(); };
       document.getElementById("flex-inv-non").onclick = fermer;
+      document.getElementById("flex-inv-stop").onclick = function () { ecrire("flex_notif_inv_stop", "1"); fermer(); };
     } catch (e) {}
   }
   setTimeout(invitation, 30000);
