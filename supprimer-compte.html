@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flex Cyberpunk - Supprimer mon compte</title>
+<style>body{font-family:sans-serif;background:#05070f;color:#e8ecff;max-width:520px;margin:auto;padding:24px;line-height:1.5}
+button{width:100%;padding:14px;border:0;border-radius:10px;font-weight:800;font-size:16px;margin-top:12px;background:#ff2d75;color:#fff}button:disabled{opacity:.4}a{color:#00ebff}</style></head>
+<body>
+<h1>⚠️ Supprimer mon compte Flex Cyberpunk</h1>
+<p>Développeur : FlexPlay Gedeon</p>
+<p><b>Cette page sert à effacer pour toujours ton compte du jeu. Ce n’est PAS une simple déconnexion.</b></p>
+<h2>Tu vas perdre</h2>
+<ul>
+<li>ton compte et ton pseudo ;</li>
+<li>ta progression (niveaux et étoiles) ;</li>
+<li>toutes tes pièces ;</li>
+<li>tes améliorations et les skins achetés avec des pièces ;</li>
+<li>tes scores et ta place au classement.</li>
+</ul>
+<p><b>Personne ne pourra les récupérer, même pas le développeur.</b> Ton compte Google (e-mails, photos...) n’est pas touché.</p>
+<h2>Tu veux seulement changer de compte ?</h2>
+<p>Ne supprime rien. Retourne au jeu, ouvre <b>Paramètres</b> et touche <b>Déconnexion</b>. Ta progression restera sauvegardée.</p>
+<p><a href="./">← Garder mon compte et revenir au jeu</a></p>
+<p>Si tu es un enfant, demande d’abord à un parent.</p>
+<h2>Supprimer quand même</h2>
+<p><label><input type="checkbox" id="ok"> J’ai compris que je vais tout perdre pour toujours.</label></p>
+<button id="go" disabled>SUPPRIMER DÉFINITIVEMENT</button>
+<p>On te demandera de te connecter avec le compte Google utilisé dans le jeu, puis de confirmer.</p>
+<p><small>Les journaux de jeu et les skins enregistrés sur notre serveur ne s’effacent pas automatiquement. Pour le demander, ou si tu ne peux pas te connecter, écris à <a href="mailto:flexplayg647@gmail.com">flexplayg647@gmail.com</a> avec l’e-mail du compte.</small></p>
+<p id="msg" role="status"></p>
+<p><a href="./">Retour au jeu</a></p>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+firebase.initializeApp({apiKey:"AIzaSyCVozZHuFiU0Ho64lJhpNkE2V7B9JdPVWw",authDomain:"flex-cyberpunk-c49e8.firebaseapp.com",projectId:"flex-cyberpunk-c49e8",appId:"1:62235176856:web:eef7cda18333fe1a3645ed"});
+var go=document.getElementById("go"),msg=document.getElementById("msg");
+document.getElementById("ok").onchange=function(){go.disabled=!this.checked;};
+go.onclick=async function(){
+  go.disabled=true;msg.textContent="Connexion...";
+  try{
+    var res=await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    var u=res.user,db=firebase.firestore();
+    if(!confirm("Dernière chance : supprimer pour toujours le compte "+u.email+" et toute sa progression ?")){msg.textContent="Annulé.";go.disabled=false;return;}
+    msg.textContent="Suppression...";
+    var p=await db.collection("players").doc(u.uid).get(),b=db.batch();
+    var pseudo=p.exists&&p.data().pseudo;
+    if(pseudo){b.delete(db.collection("pseudos").doc(pseudo.toLowerCase()));}
+    ["players","saves","profils"].forEach(function(c){b.delete(db.collection(c).doc(u.uid));});
+    await b.commit();
+    await u.delete();
+    Object.keys(localStorage).forEach(function(k){if(k.indexOf("flex")===0){localStorage.removeItem(k);}});
+    msg.textContent="Votre compte a été supprimé.";
+  }catch(e){msg.textContent="Échec ("+(e.code||e.message)+"). Réessayez ou écrivez-nous.";go.disabled=false;}
+};
+</script>
+</body></html>

@@ -334,7 +334,7 @@ A.profile=function(u){
   }).catch(function(){});
 };
 var WORKER="https://flex-licence.flexplayg647.workers.dev";
-var BUY="https://eiuforef.mychariow.shop/prd_uj80vrr1/checkout";
+window.flexAchat="";
 var SKD=[{"id":"recrue","n":"Recrue","r":"C","s":"H","l":[["p","survie","PEAU D'ACIER","Survit \u00e0 1 drone de plus avant de tomber."]]},{"id":"sergent_du_desert","n":"Sergent du D\u00e9sert","r":"C","s":"H","l":[["p","bouclier","BOUCLIER LOURD","Absorbe 1 coup de boss avant de subir des d\u00e9g\u00e2ts."],["e","grenades","GRENADES x3","Explosion en zone anti-drones."]]},{"id":"rodeur_urbain","n":"R\u00f4deur Urbain","r":"C","s":"H","l":[["p","sprint","TURBO","Course ultra-rapide pendant 3 secondes \u00e0 chaque niveau."]]},{"id":"fantassin_polaire","n":"Fantassin Polaire","r":"C","s":"H","l":[["p","or","CHASSEUR D'OR","+10 % de pi\u00e8ces gagn\u00e9es \u00e0 chaque mission."]]},{"id":"chasseur_de_primes","n":"Chasseur de Primes","r":"C","s":"H","l":[["p","perforant","TIR PERFORANT","Chaque balle traverse 1 drone d'un seul coup."],["e","munitions","MUNITIONS","Tir 20 % plus rapide."]]},{"id":"mercenaire_rouge","n":"Mercenaire Rouge","r":"R","s":"H","l":[["p","sprint","TURBO","Course ultra-rapide pendant 5 secondes \u00e0 chaque niveau."],["e","grenades","GRENADES x3 + MUNITIONS","Explosion en zone anti-drones. Tir 20 % plus rapide."]]},{"id":"tireur_delite","n":"Tireur d'\u00c9lite","r":"R","s":"H","l":[["p","perforant","TIR PERFORANT","Chaque balle traverse 2 drones d'un seul coup."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","antenne","BROUILLEUR","Ralentit les drones proches de 25 %."]]},{"id":"punk_anarchiste","n":"Punk Anarchiste","r":"R","s":"H","l":[["p","radar","RADAR TACTIQUE","R\u00e9v\u00e8le tous les drones pendant 4 secondes, une fois par niveau."],["e","grenades","GRENADES x3","Explosion en zone anti-drones."]]},{"id":"pilote_jet","n":"Pilote Jet","r":"R","s":"H","l":[["p","fantome","PHASE","Traverse les murs pendant 2 secondes, une fois par niveau."],["e","holo","\u00c9CRAN HOLO","Piratage +50 % et alerte drones."]]},{"id":"gladiateur","n":"Gladiateur","r":"R","s":"H","l":[["p","survie","PEAU D'ACIER","Survit \u00e0 2 drones de plus avant de tomber."]]},{"id":"cow_boy_cyber","n":"Cow-boy Cyber","r":"R","s":"H","l":[["p","or","CHASSEUR D'OR","+20 % de pi\u00e8ces gagn\u00e9es \u00e0 chaque mission."],["e","holo","\u00c9CRAN HOLO + MUNITIONS","Piratage +50 % et alerte drones. Tir 20 % plus rapide."]]},{"id":"colosse_dacier","n":"Colosse d'Acier","r":"E","s":"H","l":[["p","bouclier","BOUCLIER LOURD","Absorbe 3 coups de boss avant de subir des d\u00e9g\u00e2ts."],["e","roquettes","ROQUETTES x2","Gros d\u00e9g\u00e2ts sur le boss."]]},{"id":"cyber_ninja","n":"Cyber-Ninja","r":"E","s":"H","l":[["p","fantome","PHASE","Traverse les murs pendant 4 secondes, une fois par niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","drone","DRONE ALLI\u00c9","Tire seul sur les ennemis proches."]]},{"id":"fantome","n":"Fant\u00f4me","r":"E","s":"H","l":[["p","ralenti","TEMPS RALENTI","Ralentit les ennemis pendant 4 secondes, une fois par niveau."],["e","antenne","BROUILLEUR","Ralentit les drones proches de 25 %."]]},{"id":"samourai_neon","n":"Samoura\u00ef N\u00e9on","r":"E","s":"H","l":[["p","sprint","TURBO","Course ultra-rapide pendant 6 secondes \u00e0 chaque niveau."],["e","holo","\u00c9CRAN HOLO","Piratage +50 % et alerte drones."]]},{"id":"chevalier_toxique","n":"Chevalier Toxique","r":"E","s":"H","l":[["p","survie","PEAU D'ACIER","Survit \u00e0 3 drones de plus avant de tomber."],["e","roquettes","ROQUETTES x2 + GRENADES x3","Gros d\u00e9g\u00e2ts sur le boss. Explosion en zone anti-drones."]]},{"id":"commandant_dore","n":"Commandant Dor\u00e9","r":"L","s":"H","l":[["p","bouclier","BOUCLIER LOURD","Absorbe 2 coups de boss avant de subir des d\u00e9g\u00e2ts."],["p","or","CHASSEUR D'OR","+30 % de pi\u00e8ces gagn\u00e9es \u00e0 chaque mission."],["e","munitions","MUNITIONS","Tir 20 % plus rapide."]]},{"id":"titan_solaire","n":"Titan Solaire","r":"L","s":"H","l":[["p","bouclier","BOUCLIER LOURD","Absorbe 3 coups de boss avant de subir des d\u00e9g\u00e2ts."],["p","survie","PEAU D'ACIER","Survit \u00e0 3 drones de plus avant de tomber."],["e","roquettes","ROQUETTES x2 + MUNITIONS","Gros d\u00e9g\u00e2ts sur le boss. Tir 20 % plus rapide."]]},{"id":"seigneur_du_vide","n":"Seigneur du Vide","r":"L","s":"H","l":[["p","fantome","PHASE","Traverse les murs pendant 6 secondes, une fois par niveau."],["p","ralenti","TEMPS RALENTI","Ralentit les ennemis pendant 4 secondes, une fois par niveau."],["e","drone","DRONE ALLI\u00c9","Tire seul sur les ennemis proches."]]},{"id":"eclaireur_bronze","n":"\u00c9claireur Bronze","r":"C","s":"H","l":[["p","radar","RADAR TACTIQUE","R\u00e9v\u00e8le tous les drones pendant 3 secondes, une fois par niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","antenne","BROUILLEUR","Ralentit les drones proches de 25 %."]]},{"id":"eclaireuse","n":"\u00c9claireuse","r":"C","s":"F","l":[["p","sprint","TURBO","Course ultra-rapide pendant 3 secondes \u00e0 chaque niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","grenades","GRENADES x3","Explosion en zone anti-drones."]]},{"id":"amazone_des_neiges","n":"Amazone des Neiges","r":"R","s":"F","l":[["p","ralenti","TEMPS RALENTI","Ralentit les ennemis pendant 3 secondes, une fois par niveau."],["e","munitions","MUNITIONS","Tir 20 % plus rapide."]]},{"id":"pilote_rose","n":"Pilote Rose","r":"R","s":"F","l":[["p","fantome","PHASE","Traverse les murs pendant 2 secondes, une fois par niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","holo","\u00c9CRAN HOLO","Piratage +50 % et alerte drones."]]},{"id":"chasseresse_verte","n":"Chasseresse Verte","r":"R","s":"F","l":[["p","perforant","TIR PERFORANT","Chaque balle traverse 2 drones d'un seul coup."],["e","munitions","MUNITIONS","Tir 20 % plus rapide."]]},{"id":"alchimiste","n":"Alchimiste","r":"R","s":"F","l":[["p","or","CHASSEUR D'OR","+20 % de pi\u00e8ces gagn\u00e9es \u00e0 chaque mission."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","holo","\u00c9CRAN HOLO","Piratage +50 % et alerte drones."]]},{"id":"valkyrie","n":"Valkyrie","r":"E","s":"F","l":[["p","fantome","PHASE","Traverse les murs pendant 5 secondes, une fois par niveau."]]},{"id":"ninja_violette","n":"Ninja Violette","r":"E","s":"F","l":[["p","sprint","TURBO","Course ultra-rapide pendant 6 secondes \u00e0 chaque niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","holo","\u00c9CRAN HOLO","Piratage +50 % et alerte drones."]]},{"id":"cyber_chat","n":"Cyber-Chat","r":"E","s":"F","l":[["p","radar","RADAR TACTIQUE","R\u00e9v\u00e8le tous les drones pendant 6 secondes, une fois par niveau."],["t","faufile","FAUFIL\u00c9","30 % plus fin. Au mur : +20 % vitesse, boss rat\u00e9 1 fois sur 2."],["e","drone","DRONE ALLI\u00c9","Tire seul sur les ennemis proches."]]},{"id":"reine_ecarlate","n":"Reine \u00c9carlate","r":"L","s":"F","l":[["p","or","CHASSEUR D'OR","+30 % de pi\u00e8ces gagn\u00e9es \u00e0 chaque mission."],["p","ralenti","TEMPS RALENTI","Ralentit les ennemis pendant 4 secondes, une fois par niveau."]]},{"id":"deesse_solaire","n":"D\u00e9esse Solaire","r":"L","s":"F","l":[["p","bouclier","BOUCLIER LOURD","Absorbe 3 coups de boss avant de subir des d\u00e9g\u00e2ts."],["p","fantome","PHASE","Traverse les murs pendant 5 secondes, une fois par niveau."],["e","drone","DRONE ALLI\u00c9","Tire seul sur les ennemis proches."]]}];
 var SHEET="skins_sheet.png";
 try{SHEET=new URL("skins_sheet.png",location.href).href;}catch(e){}
@@ -368,10 +368,13 @@ CSS+=".pv{font-size:11px;color:#8fa0d8;margin-top:6px}.pv a{color:#00ebff}"+
 ".kb{font-size:20px;letter-spacing:2px;text-transform:uppercase}"+
 "@media (max-width:560px){.dt{flex-direction:column;overflow-y:auto}.dl{width:100%;max-width:none}.dr{overflow:visible}}";
 function spr(i,sz){var c=i%6,r=Math.floor(i/6);return "width:"+sz+"px;height:"+sz+"px;background:url("+SHEET+") -"+(c*sz)+"px -"+(r*sz)+"px / "+(6*sz)+"px "+(6*sz)+"px no-repeat;";}
-function refreshActive(){A.skinActif=(A.equipped&&A.skins.indexOf(A.equipped)>=0)?A.equipped:"";}
+function refreshActive(){A.skinActif=(A.equipped&&possede(A.equipped))?A.equipped:"";}
 A.estAdmin=function(){try{var u=A.auth.currentUser;return !!(u&&u.email==="flexplayg647@gmail.com");}catch(e){return false;}};
 MSG2.interdit="R&eacute;serv&eacute; &agrave; l'administrateur.";
-function possede(id){return id===""||A.skins.indexOf(id)>=0;}
+var PRIX={C:15000,R:25000,E:40000,L:60000};
+function persos(){try{return JSON.parse(window.flexPersos||"[]");}catch(e){return [];}}
+function possede(id){return id===""||A.skins.indexOf(id)>=0||persos().indexOf(id)>=0;}
+A.rafraichir=function(){refreshActive();};
 A.equip=function(id){A.equipped=id;try{localStorage.setItem("flex_skin",id);}catch(e){}refreshActive();};
 function tokenThen(cb){try{A.auth.currentUser.getIdToken().then(cb).catch(function(){cb(null);});}catch(e){cb(null);}}
 function api(path,body,cb){
@@ -419,7 +422,7 @@ function dlgDetail(i){
     for(q=0;q<4;q++){stars+=(q<rn[2]?"&#9733;":"&#9734;");}
     var btn="<button id='bk' class='bs'>RETOUR</button>";
     if(own){btn+=eq?"<button class='bp' disabled>&Eacute;QUIP&Eacute;</button>":"<button id='eq' class='bp'>&Eacute;QUIPER</button>";}
-    else{btn+="<button id='ob' class='bp'>OBTENIR</button><button id='ck' class='bs'>J'AI UNE CL&Eacute;</button>";}
+    else{btn+="<button id='ac' class='bp'>ACHETER &middot; "+PRIX[s.r]+" PI&Egrave;CES</button>";}
     if(!own&&A.estAdmin()){btn+="<button id='ad' class='bs' style='border-color:#78ffaa;color:#78ffaa'>ADMIN : D&Eacute;BLOQUER</button>";}
     d.getElementById("box").innerHTML="<div class='pn col wide' style='border-color:"+rn[3]+"'><div class='hd'><div class='t'>"+esc(s.n.toUpperCase())+"</div><div class='rr' style='background:"+rn[3]+"'>"+rn[0]+" &middot; RANG "+rn[1]+" "+stars+"</div></div>"+
       "<div class='dt'><div class='dl'><div class='sp' style='"+spr(i,160)+"'></div></div><div class='dr' id='dr'>"+lines+"</div></div><div class='e' id='e'></div><div class='b'>"+btn+"</div></div>";
@@ -436,50 +439,17 @@ function dlgDetail(i){
         });
       });
     };}
-    var ob=d.getElementById("ob");
-    if(ob){ob.onclick=function(){window.open(BUY,"_blank");};}
-    var ck=d.getElementById("ck");
-    if(ck){ck.onclick=function(){
-      if(!A.uid){d.getElementById("e").innerHTML="Connecte-toi d'abord avec Google pour utiliser une cl&eacute;.";return;}
-      panneauCle(d,i,s);
+    var ac=d.getElementById("ac");
+    if(ac){ac.onclick=function(){
+      var e=d.getElementById("e"),manque=PRIX[s.r]-(window.flexPieces||0);
+      if(manque>0){e.innerHTML="Il te manque "+manque+" pi&egrave;ces.";return;}
+      ac.disabled=true;window.flexAchat=s.id+":"+PRIX[s.r];
+      setTimeout(function(){
+        if(possede(s.id)){A.equip(s.id);dlgDetail(i);}
+        else{ac.disabled=false;e.innerHTML="Achat impossible. R&eacute;essaie.";}
+      },2500);
     };}
   });
-}
-function panneauCle(d,i,s){
-  d.getElementById("dr").innerHTML="<div class='h'>Colle la cl&eacute; re&ccedil;ue par e-mail apr&egrave;s ton achat. Elle d&eacute;bloquera : <b>"+esc(s.n)+"</b>.</div><input id='kc' class='kb' maxlength='64' autocomplete='off' autocapitalize='characters' autocorrect='off' spellcheck='false' enterkeyhint='done' placeholder='"+(TACT?"TOUCHE ICI POUR COLLER":"XXXX-XXXX-XXXX-XXXX")+"'"+(TACT?" readonly":"")+"><div class='r'>Une cl&eacute; = un personnage, une seule utilisation.</div>";
-  d.getElementById("box").className="kbd";
-  var pn=d.querySelector(".pn");if(pn){pn.className="pn col wide kbp";}
-  var b=d.querySelector(".b");
-  b.innerHTML="<button id='bk2' class='bs'>ANNULER</button><button id='cl' class='bs'>COLLER</button><button id='vl' class='bp'>VALIDER</button>";
-  var e=d.getElementById("e"),vl=d.getElementById("vl"),inp=d.getElementById("kc");
-  d.getElementById("bk2").onclick=function(){dlgDetail(i);};
-  vl.onclick=function(){
-    e.className="e";e.innerHTML="V&eacute;rification...";vl.disabled=true;
-    tokenThen(function(t){
-      if(!t){e.innerHTML=MSG2.auth;vl.disabled=false;return;}
-      api("/redeem",{idToken:t,key:inp.value,skin:s.id},function(r){
-        if(r&&r.ok){
-          A.skins=r.skins||A.skins;A.equip(s.id);
-          e.className="e ok";e.innerHTML="D&eacute;bloqu&eacute; ! Ton personnage est &eacute;quip&eacute;.";
-          setTimeout(function(){dlgDetail(i);},1400);
-        }else{
-          if(r&&r.error==="deja_possede"&&r.skins){A.skins=r.skins;refreshActive();}
-          e.className="e";e.innerHTML=MSG2[(r&&r.error)||"serveur"]||MSG2.serveur;vl.disabled=false;
-        }
-      });
-    });
-  };
-  inp.onkeydown=function(ev){if(ev.key==="Enter"){vl.onclick();}};
-  d.getElementById("cl").onclick=function(){
-    try{
-      d.defaultView.navigator.clipboard.readText().then(function(t){inp.value=String(t||"").trim().slice(0,64);}).catch(function(){e.className="e";e.innerHTML="Colle la cl&eacute; avec un appui long dans le champ.";});
-    }catch(x){e.className="e";e.innerHTML="Colle la cl&eacute; avec un appui long dans le champ.";}
-  };
-  if(TACT){
-    inp.onclick=function(){saisir(inp,"Colle ou \u00e9cris ta cl\u00e9 de licence :");};
-  }else{
-    sortirPleinEcran(function(){try{inp.focus();}catch(x){}});
-  }
 }
 A.showSkins=function(){
   dlgSkins();
@@ -3893,7 +3863,7 @@ def _sm_police(taille):
 
 
 def santa_mission_recompenses(stats):
-    """Donne les récompenses (3 000 pièces + skin « Commando du Père Noël »), une seule fois par compte."""
+    """Donne les récompenses (5 000 pièces + skin « Commando du Père Noël »), une seule fois par compte."""
     SM["recomp"] = santa_recompenses_donner()
 
 
@@ -4203,8 +4173,8 @@ def _sm_cine_jouer(z, now):
 
 
 # ---------- écran de fin : « MISSION ACCOMPLIE » ----------
-# ==================== RÉCOMPENSES DE LA MISSION : 3 000 pièces + skin « Commando du Père Noël » (une seule fois par compte) ====================
-SANTA_PIECES = 3000
+# ==================== RÉCOMPENSES DE LA MISSION : 5 000 pièces + skin « Commando du Père Noël » (une seule fois par compte) ====================
+SANTA_PIECES = 5000
 SKIN_NOEL_ID = "noel_mission"                     # identifiant du skin (envoyé aux autres joueurs en multijoueur)
 SKIN_NOEL_NOM = "Commando du Père Noël"
 _SKIN_NOEL = {"img": None, "grand": None}
@@ -4242,7 +4212,7 @@ def skin_noel_basculer():
 
 
 def santa_recompenses_donner():
-    """Donne les récompenses UNE SEULE FOIS : 3 000 pièces + le skin (porté tout de suite). Enregistré dans la sauvegarde (signée) du joueur,
+    """Donne les récompenses UNE SEULE FOIS : 5 000 pièces + le skin (porté tout de suite). Enregistré dans la sauvegarde (signée) du joueur,
     donc aussi dans sa sauvegarde en ligne. À renforcer plus tard avec une vérification côté serveur (Worker)."""
     if BOUTIQUE.get("santa_fait"):
         return {"pieces": 0, "skin_nouveau": False, "deja": True}
@@ -6410,7 +6380,36 @@ def _cloud_decider(fa, brut):
     return "ok"
 
 
+_persos_etat = {"vu": None, "t": 0.0}
+
+
+def _persos_tick():
+    """Achat des personnages avec les pièces du jeu (la page web demande, le jeu paie et enregistre)."""
+    if not IS_WEB or _CLOUD["gel"]:
+        return
+    try:
+        w = _pfs.window
+        demande = str(w.flexAchat or "")
+        if ":" in demande:
+            w.flexAchat = ""
+            sid, prix = demande.split(":", 1)
+            prix = int(prix)
+            if sid in SKIN_IDS and sid not in BOUTIQUE["persos"] and BOUTIQUE["pieces"] >= prix:
+                BOUTIQUE["pieces"] -= prix
+                BOUTIQUE["persos"].append(sid)
+                sauvegarder_boutique()
+        etat = (BOUTIQUE["pieces"], tuple(BOUTIQUE["persos"]))
+        if etat != _persos_etat["vu"] or _time.time() - _persos_etat["t"] > 1.0:
+            w.flexPieces = BOUTIQUE["pieces"]
+            w.flexPersos = json.dumps(BOUTIQUE["persos"])
+            w.flexAuth.rafraichir()
+            _persos_etat["vu"], _persos_etat["t"] = etat, _time.time()
+    except Exception:
+        pass
+
+
 def _cloud_tick():
+    _persos_tick()
     c = _CLOUD
     if c["mode"] != "user" or not c["dirty"] or c["gel"]:
         return
@@ -6479,7 +6478,7 @@ async def _ecran_connexion_interne():
     f_btn = pygame.font.SysFont(None, max(24, int(H * 0.065)))
     f_pet = pygame.font.SysFont(None, max(18, int(H * 0.042)))
     ROSE, CYAN, BLANC, GRIS = (255, 0, 170), (0, 190, 255), (240, 245, 255), (140, 150, 170)
-    etat, t_etat, t0, dernier = "menu", _time.time(), _time.time(), 0.0
+    etat, t_etat, t0, dernier = ("out_push" if PAR.pop("deconnexion", False) else "menu"), _time.time(), _time.time(), 0.0
     lance = False
     erreur_txt = ""
     horloge = pygame.time.Clock()
@@ -6537,7 +6536,10 @@ async def _ecran_connexion_interne():
                     _cloud_push(fa)
                 except Exception:
                     pass
-            elif str(fa.pushState or "") != "loading" or now - t_etat > 4:
+            elif str(fa.pushState or "") == "error" or (str(fa.pushState or "") == "loading" and now - t_etat > 8):
+                erreur_txt = "déconnexion annulée, réessaie avec internet"     # on ne perd pas la progression
+                etat = "erreur"
+            elif str(fa.pushState or "") != "loading":
                 _CLOUD["gel"] = True
                 fa.signOut()
                 etat, t_etat = "out_wait", now
@@ -9987,6 +9989,16 @@ def lancer_benchmark():
         pass
 
 
+def _compte_visible():
+    """Déconnexion et suppression : seulement sur le web, joueur connecté, hors mission."""
+    if not IS_WEB or PAR["origine"] in (ETAT_JEU, ETAT_PARC):
+        return False
+    try:
+        return bool(str(_fa().uid or ""))
+    except Exception:
+        return False
+
+
 def traiter_tap_parametres(x, y):
     for rect, genre, cle, delta in PAR["zones"]:
         if rect.collidepoint(x, y):
@@ -9996,6 +10008,12 @@ def traiter_tap_parametres(x, y):
                 reinitialiser_parametres()
             elif genre == "bench":
                 lancer_benchmark()
+            elif genre == "deco":
+                sauvegarder_parametres()
+                PAR["deconnexion"] = True
+            elif genre == "suppr":
+                sauvegarder_parametres()
+                _pfs.window.location.href = "supprimer-compte.html"
             elif genre == "action" and cle == "editeur":
                 lancer_transition(("etat", ETAT_EDITEUR))
             elif genre == "retour":
@@ -10028,7 +10046,7 @@ def dessiner_parametres():
     y_zone = 130
     nb_sections = sum(1 for d in PARAM_DEFS if len(d) == 2)
     nb_lignes = len(PARAM_DEFS) - nb_sections
-    hauteur_contenu = nb_sections * 50 + nb_lignes * 74 + 180 + (len(PAR["bench"]) * 26 + 16 if PAR["bench"] else 0) + 40
+    hauteur_contenu = nb_sections * 50 + nb_lignes * 74 + 180 + (len(PAR["bench"]) * 26 + 16 if PAR["bench"] else 0) + 40 + (150 if _compte_visible() else 0)
     hauteur_visible = HAUTEUR - y_zone - 8
     defil_max = max(0, hauteur_contenu - hauteur_visible)
     PAR["scroll"] = max(-defil_max, min(0, PAR["scroll"]))
@@ -10102,6 +10120,15 @@ def dessiner_parametres():
         if y_zone - 26 < yb < HAUTEUR:
             tb = rendu_texte(police_petite, ligne_b, True, CYAN_NEON if k_b == len(PAR["bench"]) - 1 else BLANC_NEON)
             ecran.blit(tb, (LARGEUR // 2 - tb.get_width() // 2, yb))
+    if _compte_visible():
+        yc = int(y + 84 + 56 + 14 + len(PAR["bench"]) * 26)
+        for genre, texte, col in (("deco", "DÉCONNEXION", BLEU_CYBER), ("suppr", "SUPPRIMER MON COMPTE", ROUGE_ALERTE)):
+            rc = pygame.Rect(px0 + 60, yc, pw - 120, 56)
+            if y_zone - 60 < yc < HAUTEUR:
+                bouton_neon(rc, col, texte, police_bouton)
+                if y_zone < rc.centery < HAUTEUR - 8:
+                    zones.append((rc, genre, None, 0))
+            yc += 70
     ecran.set_clip(None)
     PAR["zones"] = zones
 
@@ -10186,7 +10213,7 @@ ARTICLES_NIVEAUX = {a["cle"]: a for a in BOUTIQUE_ARTICLES if "cle" in a}
 DEFIS_VIDE = {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": False, "completes": 0, "serie": 0,
               "diff": 3, "precedents": []}
 BOUTIQUE = {"pieces": 0, "niveaux": {}, "skins": ["cyan"], "skin_actif": "cyan", "faits": [], "etoiles": {},
-            "defis": dict(DEFIS_VIDE), "santa_fait": False, "skin_noel": False, "skin_noel_actif": False}
+            "defis": dict(DEFIS_VIDE), "santa_fait": False, "skin_noel": False, "skin_noel_actif": False, "persos": []}
 STATS = {"bouclier": 0, "cadence": 8, "degats": 1.0, "perfo": 0, "hack": 1.0, "potion": 0, "chrono": 0}
 LASER = {"main": SKINS_LASER[0][3], "trail": SKINS_LASER[0][4]}
 MISSION = {"drones": 0, "recompense": None, "versee": False, "duree": 1, "defis_ok": []}      # suivi de la mission en cours
@@ -10218,6 +10245,7 @@ def charger_boutique():
         BOUTIQUE["faits"] = [n for n in d.get("faits", []) if isinstance(n, int)]
         BOUTIQUE["etoiles"] = {k: v for k, v in d.get("etoiles", {}).items() if isinstance(v, int) and 1 <= v <= 3}
         BOUTIQUE["defis"] = _defis_depuis_sauvegarde(d.get("defis"))
+        BOUTIQUE["persos"] = [p for p in d.get("persos", []) if p in SKIN_IDS]   # personnages achetés avec des pièces
         BOUTIQUE["santa_fait"] = d.get("santa_fait") is True               # mission Santa's Secret déjà accomplie (récompenses reçues)
         BOUTIQUE["skin_noel"] = d.get("skin_noel") is True                 # skin « Commando du Père Noël » débloqué
         BOUTIQUE["skin_noel_actif"] = BOUTIQUE["skin_noel"] and d.get("skin_noel_actif") is True
@@ -10318,14 +10346,14 @@ def calculer_recompense(victoire):
     if not victoire:
         return {"total": int((drones // 3) * mult_or), "base": 0, "temps": 0, "drones": drones, "boss": 0, "reduite": False}
     n = niveau_actuel
-    base = 10 + 2 * n
-    temps = max(0, temps_restant_frames) // 60 // 6
-    bonus_drones = drones // 2
-    boss = (60 + 10 * ((n + 1) // 5)) if niveau_data["est_boss"] else 0
+    base = 200 + 15 * n
+    temps = max(0, temps_restant_frames) // 60 // 2
+    bonus_drones = drones * 3
+    boss = (500 + 60 * ((n + 1) // 5)) if niveau_data["est_boss"] else 0
     total = base + temps + bonus_drones + boss
     reduite = n in BOUTIQUE["faits"]
     if reduite:
-        total //= 4                                  # niveau déjà réussi : gains divisés par 4
+        total //= 2                                  # niveau déjà réussi : gains divisés par 2
     total = max(1, int(total * mult_or))
     return {"total": total, "base": base, "temps": temps, "drones": bonus_drones, "boss": boss, "reduite": reduite}
 
@@ -10442,17 +10470,17 @@ DEFIS_MODELES = {
     "missions":   (4, 8, 1, 15, 0),
     "drones":     (50, 120, 10, 1, 0),
     "boss":       (1, 3, 1, 70, 0),
-    "pieces":     (150, 300, 50, 0.5, 0),
+    "pieces":     (600, 1200, 200, 0.125, 0),
     "rapides":    (2, 4, 1, 35, 0),
     "haut_niveau": (5, 15, 1, 4, 60),
     "serie":      (2, 4, 1, 45, 0),
     "total_etoiles": (6, 15, 1, 8, 0),
-    "piece_unique": (40, 100, 10, 0.8, 20),
+    "piece_unique": (150, 400, 50, 0.2, 20),
     "drones_mission": (15, 40, 5, 3, 0),
 }
 DEFIS_UNIQUES = ("haut_niveau", "piece_unique", "drones_mission")      # défis à réussir en une seule mission (objectif = 1)
-DEFIS_MAX = {"missions": 15, "drones": 300, "boss": 5, "pieces": 700, "rapides": 8, "serie": 6,
-             "total_etoiles": 30, "haut_niveau": 999, "piece_unique": 160, "drones_mission": 90}
+DEFIS_MAX = {"missions": 15, "drones": 300, "boss": 5, "pieces": 2800, "rapides": 8, "serie": 6,
+             "total_etoiles": 30, "haut_niveau": 999, "piece_unique": 640, "drones_mission": 90}
 DEFIS_DIFF_MAX = 10          # difficulté de 1 à 10 ; elle monte quand le joueur réussit tout, baisse quand il réussit peu
 
 
@@ -12034,7 +12062,7 @@ def dessiner_ecran_victoire():
         t2 = rendu_texte(police_petite, "   ·   ".join(morceaux), True, (170, 180, 210))
         ecran.blit(t2, (cx - t2.get_width() // 2, y_haut + 242))
         if r["reduite"]:
-            t3 = rendu_texte(police_petite, "Mission déjà réussie : gains réduits des trois quarts", True, JAUNE_CYBER)
+            t3 = rendu_texte(police_petite, "Mission déjà réussie : gains réduits de moitié", True, JAUNE_CYBER)
             ecran.blit(t3, (cx - t3.get_width() // 2, y_haut + 266))
     if t >= DELAI_BOUTONS_FIN:
         bouton_neon(rect_bouton_rejouer, BLEU_CYBER, "REJOUE", police_bouton)
@@ -14430,6 +14458,8 @@ async def main():
 
         elif etat_actuel == ETAT_PARAMS:
             dessiner_parametres()
+            if PAR.get("deconnexion"):
+                await ecran_connexion()
 
         elif etat_actuel == ETAT_JEU:
             t_ms = pygame.time.get_ticks()
