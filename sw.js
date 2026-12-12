@@ -1,13 +1,35 @@
-// Service worker de Flex Cyberpunk.
-// 1) Il rend le jeu installable : il ne met RIEN en cache,
-//    donc chaque mise à jour du jeu arrive tout de suite chez les joueurs.
-// 2) Il reçoit les notifications (Firebase Cloud Messaging) même quand le jeu est fermé.
+// Service worker de Flex Cyberpunk : installation, mode hors ligne, notifications.
+// Hors ligne : "internet d'abord" ; la copie gardée sert sans connexion (ou si le réseau traîne).
+var CACHE = "flex-v1";
+var HOTES = [self.location.host, "pygame-web.github.io", "www.gstatic.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com"];
+
 self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
-self.addEventListener("fetch", function () { /* le navigateur gère les requêtes normalement */ });
+
+self.addEventListener("fetch", function (e) {
+  var r = e.request, u = new URL(r.url);
+  if (r.method !== "GET" || r.headers.has("range") || HOTES.indexOf(u.host) < 0) { return; }
+  if (/(admin|supprimer-compte)\.html$/.test(u.pathname)) { return; }
+  var cle = r.mode === "navigate" ? u.origin + u.pathname : r;   // ?source=app = même page
+  var copie = caches.match(cle);
+  var reseau = fetch(r).then(function (rep) {
+    if (rep.status === 200 || rep.type === "opaque") {
+      var double = rep.clone();
+      e.waitUntil(caches.open(CACHE).then(function (c) { return c.put(cle, double); }).catch(function () {}));
+    }
+    return rep;
+  });
+  e.waitUntil(reseau.catch(function () {}));
+  e.respondWith(new Promise(function (ok, ko) {
+    var attente = setTimeout(function () { copie.then(function (c) { if (c) { ok(c); } }); }, 6000);
+    reseau.then(function (rep) { clearTimeout(attente); ok(rep); }, function (err) {
+      clearTimeout(attente);
+      copie.then(function (c) { if (c) { ok(c); } else { ko(err); } });
+    });
+  }));
+});
 
 // ---------- notifications ----------
-// Tout est dans un try : si Firebase est injoignable, le service worker reste installable.
 try {
   importScripts(
     "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js",
@@ -23,39 +45,29 @@ try {
   });
   var messaging = firebase.messaging();
   var sdkOk = true;
-  // Messages « données seulement » (ceux que enverra le programme automatique) : on affiche nous-mêmes.
-  // Les messages avec un bloc "notification" (test depuis la console Firebase) sont déjà affichés par Firebase.
   messaging.onBackgroundMessage(function (p) {
     if (!p || p.notification) { return; }
     var d = p.data || {};
     return self.registration.showNotification(d.titre || "Flex Cyberpunk", {
-      body: d.texte || "",
-      icon: "pwa-icon-192.png",
-      badge: "pwa-icon-192.png",
-      tag: d.tag || "flex",
-      data: { url: d.url || "./?source=notif" }
+      body: d.texte || "", icon: "pwa-icon-192.png", badge: "pwa-icon-192.png",
+      tag: d.tag || "flex", data: { url: d.url || "./?source=notif" }
     });
   });
 } catch (e) { /* pas de notifications cette fois, le jeu marche quand même */ }
 
-// Filet de sécurité : si le SDK Firebase n'a pas pu se charger, on affiche nous-mêmes la notification reçue.
 self.addEventListener("push", function (e) {
   if (typeof sdkOk !== "undefined" && sdkOk) { return; }
   var p = {};
   try { p = e.data ? e.data.json() : {}; } catch (x) {}
-  var n = p.notification || {};
-  var d = p.data || {};
+  var n = p.notification || {}, d = p.data || {};
   e.waitUntil(self.registration.showNotification(n.title || d.titre || "Flex Cyberpunk", {
-    body: n.body || d.texte || "",
-    icon: "pwa-icon-192.png",
-    badge: "pwa-icon-192.png",
-    tag: d.tag || "flex",
-    data: { url: d.url || "./?source=notif" }
+    body: n.body || d.texte || "", icon: "pwa-icon-192.png", badge: "pwa-icon-192.png",
+    tag: d.tag || "flex", data: { url: d.url || "./?source=notif" }
   }));
 });
 
 self.addEventListener("notificationclick", function (e) {
-  if (e.notification.data && e.notification.data.FCM_MSG) { return; }   // géré par Firebase
+  if (e.notification.data && e.notification.data.FCM_MSG) { return; }
   e.notification.close();
   var url = (e.notification.data && e.notification.data.url) || "./?source=notif";
   e.waitUntil(
