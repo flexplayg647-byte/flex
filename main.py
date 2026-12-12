@@ -4388,7 +4388,7 @@ def _sm_fin_jouer(z, now):
             ecran.blit(s, (xt, y0 + int(60 * k)))
         else:
             n = int(r_["pieces"] * min(1.0, (t - 1.0) / 1.6))
-            s = _sm_police(int(62 * k)).render("+ %s PIÈCES" % "{:,}".format(n).replace(",", " "), True, (255, 214, 90))
+            s = _sm_police(int(62 * k)).render(tr("+ %s PIÈCES" % "{:,}".format(n).replace(",", " ")), True, (255, 214, 90))
             ecran.blit(s, (xt, y0 + int(2 * k)))
             tot = _sa_hud_texte(("fin_tot", BOUTIQUE["pieces"]), police_petite, "Tu as maintenant %s pièces" % "{:,}".format(BOUTIQUE["pieces"]).replace(",", " "), (200, 210, 235))
             ecran.blit(tot, (xt, y0 + int(66 * k)))
@@ -7699,8 +7699,173 @@ def dessiner_fx(ox, oy):
 _cache_textes = {}
 
 
+# ==================== LANGUES : le texte français sert de clé, traduit au moment du dessin ====================
+_TEXTES = {l.split("|")[0]: l.split("|")[1:] for l in """
+GRAPHISMES|GRAPHICS|GRÁFICOS|BILILI
+EFFETS|EFFECTS|EFECTOS|BA EFFETS
+COMMANDES|CONTROLS|CONTROLES|BOTAMBWISI
+AUDIO|AUDIO|AUDIO|MONGONGO
+NOTIFICATIONS|NOTIFICATIONS|NOTIFICACIONES|BAYEBISI
+LANGUES|LANGUAGES|IDIOMAS|BAMINOKO
+Langue|Language|Idioma|Monoko
+Vue de jeu|Camera view|Vista|Komona
+Du dessus|Top-down|Desde arriba|Na likolo
+3e personne|3rd person|3ª persona|Na nsima
+Qualité de la 3D|3D quality|Calidad 3D|Kitoko ya 3D
+Qualité graphique|Graphics quality|Calidad gráfica|Kitoko ya bililingi
+Résolution (au lancement)|Resolution (at start)|Resolución (al iniciar)|Résolution (na ebandeli)
+Images dessinées|Frames drawn|Imágenes dibujadas|Bililingi
+Ombres|Shadows|Sombras|Bilili ya molili
+Profondeur de champ|Depth of field|Profundidad de campo|Mozindo
+Afficher les FPS|Show FPS|Mostrar FPS|Lakisa FPS
+Secousse d'écran|Screen shake|Temblor de pantalla|Koningana ya écran
+Particules|Particles|Partículas|Biteni
+Ville animée|Animated city|Ciudad animada|Engumba ya bomoi
+Sensibilité|Sensitivity|Sensibilidad|Sensibilité
+Zone morte|Dead zone|Zona muerta|Esika ekufa
+Disposition des commandes|Control layout|Disposición de controles|Bisika ya babouton
+Volume musique|Music volume|Volumen de música|Makasi ya miziki
+Volume effets|Effects volume|Volumen de efectos|Makasi ya makelele
+Rappels du jeu|Game reminders|Recordatorios|Bokundoli ya lisano
+Non|No|No|Te
+Oui|Yes|Sí|Ee
+Léger|Light|Ligero|Pete
+Moyen|Medium|Medio|Katikati
+Équilibré|Balanced|Equilibrado|Ndambo
+Complet|Full|Completo|Nyonso
+Toutes|All|Todas|Nyonso
+< RETOUR|< BACK|< VOLVER|< ZONGA
+RETOUR|BACK|VOLVER|ZONGA
+BOUTIQUE|SHOP|TIENDA|MAGAZIN
+CARTE|MAP|MAPA|KARTE
+COMMENCER|START|EMPEZAR|BANDA
+CONTINUER|CONTINUE|CONTINUAR|KOBA
+DÉFIS|CHALLENGES|DESAFÍOS|MIMEKANO
+ENREGISTRER|SAVE|GUARDAR|BOMBA
+GUIDE TACTIQUE|TACTICAL GUIDE|GUÍA TÁCTICA|MALAKISI
+INFORMATIONS|INFORMATION|INFORMACIÓN|BANSANGO
+MENU PRINCIPAL|MAIN MENU|MENÚ PRINCIPAL|MENU YA MONENE
+MISSIONS|MISSIONS|MISIONES|MISALA
+MODIFIER|EDIT|EDITAR|BONGOLA
+MON PROFIL|MY PROFILE|MI PERFIL|PROFIL NA NGAI
+MULTIJOUEUR|MULTIPLAYER|MULTIJUGADOR|BASANI EBELE
+PARAMÈTRES|SETTINGS|AJUSTES|BOBONGISI
+PARC|PARK|PARQUE|PARKI
+PAUSE|PAUSE|PAUSA|PEMA
+QUITTER|QUIT|SALIR|BIMA
+REJOUE|REPLAY|REPETIR|BANDA LISUSU
+REJOUER|REPLAY|REPETIR|BANDA LISUSU
+REPRENDRE|RESUME|REANUDAR|KOBA
+RÉTABLIR PAR DÉFAUT|RESET DEFAULTS|RESTABLECER|ZONGISA NDENGE EZALAKI
+SUIVANT|NEXT|SIGUIENTE|OYO ELANDI
+VICTOIRE|VICTORY|VICTORIA|ELONGA
+MISSION ÉCHOUÉE|MISSION FAILED|MISIÓN FALLIDA|MOSALA EKWEI
+DATA SECURED !|DATA SECURED!|¡DATOS ASEGURADOS!|BADONNÉES EBATELAMI!
+SYSTÈME CORROMPU|SYSTEM CORRUPTED|SISTEMA CORRUPTO|SYSTÈME EBEBI
+BOSS ACTIF : TIRE SANS ARRÊT ET ESQUIVE LE FEU|BOSS ACTIVE: KEEP SHOOTING AND DODGE THE FIRE|JEFE ACTIVO: DISPARA SIN PARAR Y ESQUIVA EL FUEGO|BOSS AZALI: BETA NTANGO NYONSO, KIMA MOTO
+BOSS VAINCU : REJOINS LE CORE POUR HACKER|BOSS DOWN: REACH THE CORE TO HACK|JEFE VENCIDO: VE AL NÚCLEO PARA HACKEAR|BOSS AKWEI: KENDE NA CORE MPO NA HACK
+Glisse pour voir les autres réglages|Swipe to see more settings|Desliza para ver más ajustes|Senga mpo na komona mosusu
+Absorbe des coups de drone ou de Boss|Absorbs drone or Boss hits|Absorbe golpes de drones o del Jefe|Ebatelaka na bafimbu ya drone to Boss
+Bouclier énergétique|Energy shield|Escudo de energía|Nguba ya énergie
+Cadence de tir|Fire rate|Cadencia de tiro|Lombangu ya masasi
+Tire plus vite quand tu maintiens TIR|Fire faster while holding FIRE|Dispara más rápido al mantener FUEGO|Beta noki soki osimbi TIR
+Plus de dégâts contre le Boss|More damage to the Boss|Más daño al Jefe|Kobebisa Boss makasi
+Puissance anti-Boss|Anti-Boss power|Poder anti-Jefe|Makasi ya kobundisa Boss
+Le laser traverse plusieurs drones|The laser goes through several drones|El láser atraviesa varios drones|Laser elekaka na badrone ebele
+Tir perforant|Piercing shot|Tiro perforante|Lisasi ya kotobola
+Hack accéléré|Faster hack|Hackeo rápido|Hack ya noki
+Le CORE se pirate plus vite|The CORE is hacked faster|El NÚCLEO se hackea más rápido|CORE ezwamaka noki
+Chaque potion donne plus de temps|Each potion gives more time|Cada poción da más tiempo|Potion nyonso epesaka ntango mingi
+Potions prolongées|Longer potions|Pociones prolongadas|Bapotion ya molai
+Chrono étendu|Extended timer|Tiempo extendido|Ntango ya kobakisa
+Plus de temps au départ de la mission|More time at mission start|Más tiempo al empezar la misión|Ntango mingi na ebandeli
+SKINS DE LASER|LASER SKINS|ASPECTOS DE LÁSER|BALANGI YA LASER
+Cyan néon|Neon cyan|Cian neón|Cyan néon
+Rose synthwave|Synthwave pink|Rosa synthwave|Rose synthwave
+Vert acide|Acid green|Verde ácido|Vert makasi
+Touche une commande, puis glisse|Touch a control, then drag|Toca un control y arrastra|Fina bouton, na nsima benda
+Touche une commande, puis glisse pour agrandir / réduire|Touch a control, then drag to resize|Toca un control y arrastra para cambiar el tamaño|Fina bouton, benda mpo na kokolisa / kokitisa
+Reste en mouvement : les drones foncent tout droit sur toi.|Keep moving: drones rush straight at you.|Muévete: los drones van directo hacia ti.|Kotelema te: badrone eyaka mbala moko epai na yo.
+Maintiens TIR : le laser vise tout seul le drone le plus proche.|Hold FIRE: the laser auto-aims at the nearest drone.|Mantén FUEGO: el láser apunta solo al dron más cercano.|Simba TIR: laser emonaka drone ya pene.
+Les potions jaunes ajoutent du temps au chrono.|Yellow potions add time.|Las pociones amarillas suman tiempo.|Bapotion ya jaune ebakisaka ntango.
+Le Boss lance des boules de feu : esquive-les, puis tire.|The Boss throws fireballs: dodge, then shoot.|El Jefe lanza bolas de fuego: esquiva y dispara.|Boss abwakaka moto: kima, na nsima beta.
+Reste dans la zone violette jusqu'à 100% pour pirater le CORE.|Stay in the purple zone until 100% to hack the CORE.|Quédate en la zona violeta hasta el 100% para hackear.|Tikala na zone violet kino 100% mpo na hack CORE.
+Passe par la BOUTIQUE : le bouclier encaisse des coups à ta place.|Visit the SHOP: the shield takes hits for you.|Visita la TIENDA: el escudo recibe golpes por ti.|Kende na MAGAZIN: nguba ezwaka bafimbu na esika na yo.
+Glisse pour naviguer  •  Touche une mission débloquée pour jouer|Swipe to browse  •  Tap an unlocked mission to play|Desliza  •  Toca una misión desbloqueada|Senga  •  Fina mosala efungwami
+Manette gauche : déplacement|Left stick: move|Mando izquierdo: moverse|Manette ya mwasi: kotambola
+Bouton TIR : laser avec autolock sur le|FIRE button: auto-lock laser on the|Botón FUEGO: láser automático al|Bouton TIR: laser emonaka yango moko
+drone (ou boss) le plus proche|nearest drone (or boss)|dron (o jefe) más cercano|drone (to boss) ya pene
+OBJECTIF DE CHAQUE MISSION|GOAL OF EACH MISSION|OBJETIVO DE CADA MISIÓN|MOKANO YA MOSALA NYONSO
+1. Rejoins la zone violette (CORE)|1. Reach the purple zone (CORE)|1. Llega a la zona violeta (NÚCLEO)|1. Kende na zone violet (CORE)
+2. Reste dedans jusqu'à 100% de hack|2. Stay inside until the hack hits 100%|2. Quédate hasta el 100% de hackeo|2. Tikala wana kino hack 100%
+3. Fonce vers la sortie (zone verte)|3. Rush to the exit (green zone)|3. Corre a la salida (zona verde)|3. Kima na esika ya kobima (zone verte)
+DANGERS À ÉVITER|DANGERS TO AVOID|PELIGROS A EVITAR|MAKAMA YA KOKIMA
+Chrono : 130s, plus s'il y a beaucoup de drones|Timer: 130s, more with many drones|Tiempo: 130s, más si hay muchos drones|Ntango: 130s, mingi soki badrone ezali ebele
+Potions jaunes +5s, dès la mission 9|Yellow potions +5s, from mission 9|Pociones amarillas +5s, desde la misión 9|Potion jaune +5s, banda mosala 9
+Toutes les 5 missions, sans drones|Every 5 missions, no drones|Cada 5 misiones, sin drones|Nsima ya misala 5, drone te
+Le CORE reste verrouillé tant qu'il est en vie|The CORE stays locked while it lives|El NÚCLEO sigue bloqueado mientras viva|CORE ekangami ntango azali na bomoi
+Tire sans arrêt et esquive ses boules de feu|Keep shooting and dodge its fireballs|Dispara sin parar y esquiva sus bolas de fuego|Beta ntango nyonso, kima moto na ye
+Glisse pour voir la suite|Swipe to see more|Desliza para ver más|Senga mpo na komona mosusu
+DÉVELOPPEUR ET CRÉATEUR|DEVELOPER AND CREATOR|DESARROLLADOR Y CREADOR|MOSALI YA LISANO
+PORTER LE SKIN|WEAR SKIN|USAR ASPECTO|LATA SKIN
+RETIRER LE SKIN|REMOVE SKIN|QUITAR ASPECTO|LONGOLA SKIN
+SKIN DÉBLOQUÉ !|SKIN UNLOCKED!|¡ASPECTO DESBLOQUEADO!|SKIN EFUNGWAMI!
+Touche l'écran pour passer|Tap the screen to skip|Toca la pantalla para saltar|Fina écran mpo na koleka
+NIVEAU MAX|MAX LEVEL|NIVEL MÁXIMO|NIVEAU YA NSUKA
+ÉQUIPÉ|EQUIPPED|EQUIPADO|OLATI YANGO
+ÉQUIPER|EQUIP|EQUIPAR|LATA
+DÉBLOQUÉ|UNLOCKED|DESBLOQUEADO|EFUNGWAMI
+FERMER|CLOSE|CERRAR|KANGA
+SKIN PORTÉ : OUI|SKIN WORN: YES|ASPECTO PUESTO: SÍ|SKIN OLATI: EE
+SKIN PORTÉ : NON|SKIN WORN: NO|ASPECTO PUESTO: NO|SKIN OLATI: TE
+MISSION ACCOMPLIE|MISSION COMPLETE|MISIÓN CUMPLIDA|MOSALA ESILI
+Récompenses déjà reçues|Rewards already claimed|Recompensas ya recibidas|Osili kozwa mbano
+TEST DE PERFORMANCE|PERFORMANCE TEST|PRUEBA DE RENDIMIENTO|MEKA LOMBANGU
+RECHARGER LA PHOTO|RELOAD PHOTO|RECARGAR FOTO|ZONGISA FOTO
+Depose 'photo_profil.png' dans le dossier du jeu|Put 'photo_profil.png' in the game folder|Pon 'photo_profil.png' en la carpeta del juego|Tia 'photo_profil.png' na dossier ya lisano
+Toucher pour saisir un pseudo|Tap to enter a nickname|Toca para escribir un apodo|Fina mpo na kokoma kombo
+Développé par FlexPlay|Developed by FlexPlay|Desarrollado por FlexPlay|Esalemi na FlexPlay
+""".strip().split("\n")}
+
+_MOTIFS = [   # textes qui contiennent des nombres
+    (r"^ACHETER\s+(\d+)$", ("BUY  {}", "COMPRAR  {}", "SOMBA  {}")),
+    (r"^\+\s?([\d ]+) PIÈCES$", ("+{} COINS", "+{} MONEDAS", "+{} BIBENDE")),
+    (r"^Tu as maintenant ([\d ]+) pièces$", ("You now have {} coins", "Ahora tienes {} monedas", "Sik\'oyo ozali na bibende {}")),
+    (r"^DRONES ACTIFS : (\d+)   EN APPROCHE : (\d+)$", ("ACTIVE DRONES: {}   INCOMING: {}", "DRONES ACTIVOS: {}   EN CAMINO: {}", "BADRONE: {}   EZOYA: {}")),
+    (r"^TEMPS : (\d+)s$", ("TIME: {}s", "TIEMPO: {}s", "NTANGO: {}s")),
+    (r"^Drones détruits : (\d+)   ·   Hack : (\d+)%$", ("Drones destroyed: {}   ·   Hack: {}%", "Drones destruidos: {}   ·   Hack: {}%", "Badrone ebebi: {}   ·   Hack: {}%")),
+]
+
+
+_cache_tr = {}
+
+
+def tr(texte):
+    """Traduction mémorisée : chaque texte n'est cherché qu'une fois par langue."""
+    i = PARAMS.get("langue", 0) - 1
+    if i < 0 or not isinstance(texte, str):
+        return texte
+    r = _cache_tr.get((i, texte))
+    if r is None:
+        if len(_cache_tr) > 2000:
+            _cache_tr.clear()
+        r = _cache_tr[(i, texte)] = _traduire(texte, i)
+    return r
+
+
+def _traduire(texte, i):
+    if texte in _TEXTES:
+        return _TEXTES[texte][i]
+    for motif, formes in _MOTIFS:
+        m = re.match(motif, texte)
+        if m:
+            return formes[i].format(*m.groups())
+    return texte.replace("MISSION ", ("MISSION ", "MISIÓN ", "MOSALA ")[i], 1) if re.search(r"MISSION \d", texte) else texte
+
+
 def rendu_texte(police, texte, aa, couleur):
     """Comme police.render() mais mémorise le résultat (gros gain : le texte n'est dessiné qu'une fois)."""
+    texte = tr(texte)
     cle = (id(police), texte, couleur)
     s = _cache_textes.get(cle)
     if s is None:
@@ -7731,6 +7896,7 @@ _cache_boutons = {}
 
 def bouton_neon(rect, couleur, texte, police, plein=False, pulse=False):
     """Bouton néon pré-rendu (le halo 'respire' sur 4 niveaux mis en cache)."""
+    texte = tr(texte)
     complet = QUALITE["niveau"] >= 1
     niveau_pulse = 3
     if pulse and complet:
@@ -8111,7 +8277,25 @@ def trouver_position_core(carte):
     return 1, 1
 
 
+# Rythme de difficulté : des missions dures suivies de missions de repos, et une montée plus douce.
+# La position dans chaque groupe de 5 missions donne l'intensité (la 5e est le boss).
+RYTHME_DIFFICULTE = (0.45,   # après un boss : vrai repos
+                     1.00,   # difficile
+                     0.65,   # facile
+                     0.85,   # soutenue
+                     1.00)   # boss
+
+
+def difficulte_mission(niveau):
+    """Niveau de difficulté réel (labyrinthe, drones, vitesse) pour la mission d'indice « niveau » (0 = mission 1)."""
+    if niveau < 5 or MP["actif"]:                  # les 5 premières et la salle en ligne ne changent pas
+        return niveau
+    base = min(18.0, 4 + (niveau - 4) * 0.5)       # montée deux fois plus lente, puis plafond
+    return int(round(base * RYTHME_DIFFICULTE[niveau % 5]))
+
+
 def calcul_delais_spawn(niveau):
+    niveau = difficulte_mission(niveau)
     delai_min = max(15, 90 - niveau * 3)
     delai_max = max(30, 180 - niveau * 5)
     return delai_min, delai_max
@@ -8902,8 +9086,9 @@ def devil_dessiner_fin():
 def generer_niveau(niveau):
     if DEVIL["actif"]:
         return devil_generer_niveau(niveau)
-    largeur_cellules = min(8 + niveau, 34)
-    hauteur_cellules = min(6 + niveau, 22)
+    diff = difficulte_mission(niveau)
+    largeur_cellules = min(8 + diff, 34)
+    hauteur_cellules = min(6 + diff, 22)
     grille = generer_labyrinthe(largeur_cellules, hauteur_cellules)
 
     depart = (1, 1)
@@ -8917,8 +9102,8 @@ def generer_niveau(niveau):
     grille[sortie[0]][sortie[1]] = 3
 
     est_mission_boss = (niveau + 1) % 5 == 0
-    nb_ennemis = 0 if est_mission_boss else min(3 + niveau * 2, 70)
-    vitesse = min(2.2 + niveau * 0.10, 7.0)
+    nb_ennemis = 0 if est_mission_boss else min(3 + diff * 2, 70)
+    vitesse = min(2.2 + diff * 0.10, 7.0)
 
     cycle = niveau // len(NOMS)
     suffixe = f" [CYCLE {cycle + 1}]" if cycle > 0 else ""
@@ -8948,6 +9133,11 @@ def initialiser_etat_boss(niveau_data, niveau):
     bx = colonne_core * TAILLE_CASE + TAILLE_CASE / 2
     by = ligne_core * TAILLE_CASE + TAILLE_CASE / 2
     return True, False, bx, by, vie_max, vie_max, [], random.randint(60, 90)
+
+
+def duree_mission(nb_drones):
+    """Chrono d'une mission normale : 130 s, plus 2,5 s par drone au-delà de 15."""
+    return DUREE_MISSION_FRAMES + max(0, nb_drones - 15) * 150      # 150 images = 2,5 s
 
 
 def duree_mission_boss(cycle_boss):
@@ -8995,7 +9185,7 @@ message_defaite = "SYSTÈME CORROMPU"
 if niveau_data["est_boss"]:
     temps_restant_frames = duree_mission_boss((niveau_actuel + 1) // 5)
 else:
-    temps_restant_frames = DUREE_MISSION_FRAMES
+    temps_restant_frames = duree_mission(niveau_data["nb_ennemis"])
 plafond_temps_frames = int(temps_restant_frames * 1.65)
 liste_potions = []
 minuteur_potion = random.randint(300, 600)
@@ -9098,7 +9288,7 @@ def reinitialiser_partie(passer_au_suivant=False, niveau_cible=None):
     if niveau_data["est_boss"]:
         temps_restant_frames = duree_mission_boss((niveau_actuel + 1) // 5)
     else:
-        temps_restant_frames = DUREE_MISSION_FRAMES
+        temps_restant_frames = duree_mission(niveau_data["nb_ennemis"])
     temps_restant_frames += STATS["chrono"]
     if DEVIL["actif"]:
         temps_restant_frames = 10 ** 9                      # Devil : aucun chrono
@@ -9292,7 +9482,10 @@ def dessiner_fond_menu():
 def dessiner_panneau_neon(x, largeur, couleur, avec_fond=True, alpha=205):
     if avec_fond:
         dessiner_fond_menu()
-    ecran.blit(obtenir_voile(largeur, HAUTEUR, (6, 8, 18, alpha)), (x, 0))
+    if alpha >= 200:        # panneau presque opaque : un aplat coûte bien moins cher qu'une transparence
+        ecran.fill((8, 10, 22), (x, 0, largeur, HAUTEUR))
+    else:
+        ecran.blit(obtenir_voile(largeur, HAUTEUR, (6, 8, 18, alpha)), (x, 0))
     for i in range(10):
         c = eclaircir(couleur, (1 - i / 10.0) ** 2 * (1.0 if i else 1.2))
         DRAW.line(ecran, c, (x - i, 0), (x - i, HAUTEUR))
@@ -9425,12 +9618,12 @@ rect_icone_params.x = rect_icone_profil.x - 180                    # Paramètres
 for _i, _r in enumerate(([rect_icone_classement, rect_icone_skins] if IS_WEB else [])
                         + [rect_icone_defis, rect_icone_devil, rect_icone_santa, rect_icone_install]):
     _r.x = 40 + 90 * _i
-rect_recharger_photo = pygame.Rect(LARGEUR // 2 - 140, 280, 280, 45)
-rect_champ_pseudo = pygame.Rect(LARGEUR // 2 - 220, 350, 440, 60)
-rect_fleche_gauche = pygame.Rect(LARGEUR // 2 - 220, 450, 60, 60)
-rect_fleche_droite = pygame.Rect(LARGEUR // 2 + 160, 450, 60, 60)
-rect_sauvegarder_profil = pygame.Rect(LARGEUR // 2 - 260, HAUTEUR - 220, 240, 65)
-rect_retour_profil = pygame.Rect(LARGEUR // 2 + 20, HAUTEUR - 220, 240, 65)
+rect_recharger_photo = pygame.Rect(LARGEUR // 2 - 140, 318, 280, 44)
+rect_champ_pseudo = pygame.Rect(LARGEUR // 2 - 220, 378, 440, 56)
+rect_fleche_gauche = pygame.Rect(LARGEUR // 2 - 220, 450, 56, 56)
+rect_fleche_droite = pygame.Rect(LARGEUR // 2 + 164, 450, 56, 56)
+rect_sauvegarder_profil = pygame.Rect(LARGEUR // 2 - 236, 530, 220, 62)
+rect_retour_profil = pygame.Rect(LARGEUR // 2 + 16, 530, 220, 62)
 
 # Boutons spécifiques
 rect_bouton_rejouer_defaite = pygame.Rect(LARGEUR // 2 - 260, HAUTEUR // 2 + 60, 240, 65)
@@ -9461,6 +9654,8 @@ def _liste_pct(debut, fin, pas):
 
 # ("SECTION", titre)  ou  (clé, libellé, [options], index par défaut)
 PARAM_DEFS = [
+    ("SECTION", "LANGUES"),
+    ("langue", "Langue", ["Français", "English", "Español", "Lingala"], 0),
     ("SECTION", "GRAPHISMES"),
     ("vue", "Vue de jeu", ["Du dessus", "3e personne"], 0),
     ("qualite3d", "Qualité de la 3D", ["Auto", "Léger", "Moyen", "Max"], 0),
@@ -13623,6 +13818,8 @@ async def main():
                 saisie_pseudo_active = False
                 pygame.key.stop_text_input()
             elif rect_retour_profil.collidepoint(clic_x, clic_y):
+                if profil.get("nationalite") in NATIONALITES:
+                    index_nationalite = NATIONALITES.index(profil["nationalite"])
                 saisie_pseudo_active = False
                 pygame.key.stop_text_input()
                 lancer_transition(("etat", ETAT_MENU))
@@ -14080,7 +14277,7 @@ async def main():
                 ("", BLANC_NEON),
                 ("DANGERS À ÉVITER", ROUGE_ALERTE),
                 ("Drones ennemis : 1 seul contact = échec", BLANC_NEON),
-                ("Chrono : 130s par mission (plus sur boss)", BLANC_NEON),
+                ("Chrono : 130s, plus s'il y a beaucoup de drones", BLANC_NEON),
                 ("Temps écoulé avant la sortie = échec", BLANC_NEON),
                 ("", BLANC_NEON),
                 ("BONUS", JAUNE_CYBER),
@@ -14185,7 +14382,7 @@ async def main():
             dessiner_panneau_neon(x_v, largeur_v, BLEU_CYBER)
             dessiner_titre_glitch("MON PROFIL", police_titre, LARGEUR // 2, 60)
 
-            centre_avatar = (LARGEUR // 2, 190)
+            centre_avatar = (LARGEUR // 2, 195)
             if photo_profil_surface:
                 ecran.blit(photo_profil_surface, (centre_avatar[0] - 80, centre_avatar[1] - 80))
                 DRAW.circle(ecran, VERT_FLUO, centre_avatar, 80, 3)
@@ -14195,7 +14392,7 @@ async def main():
                 dessiner_icone_personne(ecran, centre_avatar[0], centre_avatar[1], 110, VERT_FLUO)
 
             astuce = rendu_texte(police_petite, "Depose 'photo_profil.png' dans le dossier du jeu", True, BLANC_NEON)
-            ecran.blit(astuce, (LARGEUR // 2 - astuce.get_width() // 2, centre_avatar[1] + 90))
+            ecran.blit(astuce, (LARGEUR // 2 - astuce.get_width() // 2, centre_avatar[1] + 88))
 
             bouton_neon(rect_recharger_photo, BLEU_CYBER, "RECHARGER LA PHOTO", police_petite)
 
