@@ -164,16 +164,45 @@ A.hideBtn=function(){B.style.display="none";};
 var Q=[];
 var vid="";
 try{vid=localStorage.getItem("flex_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("flex_vid",vid);}}catch(e){vid="anon";}
+var FILE_ATT="flex_attente",T_DEBUT=Date.now(),enCours=false;
+function lireAtt(){try{return JSON.parse(localStorage.getItem(FILE_ATT)||"[]");}catch(x){return [];}}
+function ecrireAtt(l){try{localStorage.setItem(FILE_ATT,JSON.stringify(l.slice(-200)));}catch(x){}}
+function vider(){
+  try{
+    if(enCours||!navigator.onLine||!A.db||!(A.ready||Date.now()-T_DEBUT>20000)){return;}
+    if(!lireAtt().length){return;}
+    enCours=true;
+    (function pas(){
+      var l=lireAtt();
+      if(!l.length||!navigator.onLine){enCours=false;return;}
+      var it=l[0];
+      if(it.pj&&A.uid&&A.uid===it.uid&&!A.pseudo&&Date.now()-T_DEBUT<30000){enCours=false;return;}
+      var fini=false;
+      function retirer(){var m=lireAtt();m.shift();ecrireAtt(m);}
+      function suite(){if(fini){return;}fini=true;retirer();pas();}
+      var tm=setTimeout(function(){if(fini){return;}fini=true;retirer();enCours=false;},15000);
+      A.db.collection("events").add({t:firebase.firestore.FieldValue.serverTimestamp(),type:it.type,lvl:it.lvl|0,vid:vid,uid:it.uid||""})
+        .then(function(){
+          if(it.pj&&A.uid&&A.uid===it.uid&&A.pseudo){
+            var f={last:firebase.firestore.FieldValue.serverTimestamp()};
+            f[it.type==="level_win"?"wins":"losses"]=firebase.firestore.FieldValue.increment(1);
+            return A.db.collection("players").doc(A.uid).set(f,{merge:true});
+          }
+        })
+        .then(function(){clearTimeout(tm);suite();},function(){clearTimeout(tm);suite();});
+    })();
+  }catch(x){enCours=false;}
+}
 function send(e){
   try{
-    A.db.collection("events").add({t:firebase.firestore.FieldValue.serverTimestamp(),type:e.type,lvl:e.lvl|0,vid:vid,uid:A.uid||""}).catch(function(){});
-    if((e.type==="level_win"||e.type==="level_lose")&&A.uid&&A.pseudo){
-      var f={last:firebase.firestore.FieldValue.serverTimestamp()};
-      f[e.type==="level_win"?"wins":"losses"]=firebase.firestore.FieldValue.increment(1);
-      A.db.collection("players").doc(A.uid).set(f,{merge:true}).catch(function(){});
-    }
+    var l=lireAtt();
+    l.push({type:e.type,lvl:e.lvl|0,uid:A.uid||"",pj:((e.type==="level_win"||e.type==="level_lose")&&A.uid&&A.pseudo)?1:0});
+    ecrireAtt(l);
   }catch(x){}
+  vider();
 }
+window.addEventListener("online",function(){setTimeout(vider,1500);});
+setInterval(vider,20000);
 function esc(t){return String(t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 var CSS="*{box-sizing:border-box;margin:0;padding:0}html,body{height:100%}"+
 "body{display:flex;align-items:center;justify-content:center;font-family:Arial,Helvetica,sans-serif;color:#eaf0ff;background:radial-gradient(ellipse at center,rgba(22,8,44,.94),rgba(3,4,12,.98) 70%);overflow:hidden}"+
@@ -489,7 +518,7 @@ A.log=function(type,lvl){
   var e={type:String(type),lvl:lvl|0};
   if(A.db){send(e);}else{if(Q.length<50){Q.push(e);}}
 };
-A.flush=function(){while(Q.length){send(Q.shift());}};
+A.flush=function(){while(Q.length){send(Q.shift());}vider();};
 var T0=setInterval(function(){
   if(A.db){
     clearInterval(T0);
@@ -677,6 +706,21 @@ def _mp_js():
         return _pfs.window.flexMP
     except Exception:
         return None
+
+
+# Multijoueur en cours de développement : réservé aux comptes de test.
+MP_OUVERT_A_TOUS = False          # mettre True pour rouvrir le multijoueur à tout le monde
+MP_TESTEURS = ("flexplayg647@gmail.com", "goldennexus672@gmail.com", "kazimirgedeon@gmail.com")
+_mp_bloque = {"t": -10000}        # moment du dernier appui refusé (pour afficher le message)
+
+
+def mp_autorise():
+    if MP_OUVERT_A_TOUS:
+        return True
+    try:
+        return str(_fa().auth.currentUser.email).lower() in MP_TESTEURS
+    except Exception:
+        return False
 
 
 def mp_chercher_salle():
@@ -13807,7 +13851,10 @@ async def main():
             elif rect_bouton_boutique.collidepoint(clic_x, clic_y):
                 lancer_transition(("etat", ETAT_BOUTIQUE))
             elif IS_WEB and rect_bouton_multi.collidepoint(clic_x, clic_y):
-                lancer_transition(("multi",))
+                if not mp_autorise():
+                    _mp_bloque["t"] = pygame.time.get_ticks()
+                else:
+                    lancer_transition(("multi",))
             elif rect_bouton_parc.collidepoint(clic_x, clic_y):
                 lancer_transition(("parc",))
             elif rect_icone_profil.collidepoint(clic_x, clic_y):
@@ -14168,7 +14215,10 @@ async def main():
             bouton_neon(rect_bouton_aide, BLEU_CYBER, "GUIDE TACTIQUE", police_bouton)
             bouton_neon(rect_bouton_boutique, JAUNE_CYBER, "BOUTIQUE", police_bouton)
             if IS_WEB:
-                bouton_neon(rect_bouton_multi, VERT_FLUO, "MULTIJOUEUR", police_bouton)
+                if pygame.time.get_ticks() - _mp_bloque["t"] < 2500:
+                    bouton_neon(rect_bouton_multi, ROUGE_ALERTE, "TEMPORAIREMENT INDISPONIBLE", police_petite)
+                else:
+                    bouton_neon(rect_bouton_multi, VERT_FLUO, "MULTIJOUEUR", police_bouton)
             bouton_neon(rect_bouton_parc, CYAN_NEON, "PARC", police_bouton)
             dessiner_pieces(LARGEUR // 2, 36)
             dessiner_avertissement()
