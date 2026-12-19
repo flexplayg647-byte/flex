@@ -33,6 +33,7 @@ if ("serviceWorker" in navigator) {
 <script src="install.js"></script>
 <script src="controls.js"></script>
 <script src="notifs.js"></script>
+<script src="offline.js"></script>
 """
 
 # validation du site chez la régie publicitaire Mondiad (propriété du site)
@@ -62,7 +63,6 @@ if 'rel="manifest"' not in html:
     else:
         html = TETE + html
 if "__flexInstallEvt" not in html and 'rel="manifest"' in html:
-    # page déjà modifiée par une ancienne version du script : on ajoute seulement ce qui manque
     html = re.sub(r"</head>", TETE.split('<meta name="mobile-web-app-capable" content="yes">')[1] + "</head>", html, count=1, flags=re.I)
 if 'src="controls.js"' not in html and 'src="install.js"' in html:
     html = html.replace('<script src="install.js"></script>', '<script src="install.js"></script>\n<script src="controls.js"></script>', 1)
@@ -73,7 +73,6 @@ if "serviceWorker.register" not in html:
         html = re.sub(r"</body>", PIED + "</body>", html, count=1, flags=re.I)
     else:
         html = html + PIED
-# notifications : ajoutées aussi aux pages déjà modifiées par une ancienne version du script
 if 'src="notifs.js"' not in html:
     if 'src="controls.js"' in html:
         html = html.replace('<script src="controls.js"></script>', '<script src="controls.js"></script>\n<script src="notifs.js"></script>', 1)
@@ -81,17 +80,25 @@ if 'src="notifs.js"' not in html:
         html = re.sub(r"</body>", '<script src="notifs.js"></script>\n</body>', html, count=1, flags=re.I)
     else:
         html = html + '\n<script src="notifs.js"></script>'
+# mode hors ligne
+if 'src="offline.js"' not in html:
+    if 'src="notifs.js"' in html:
+        html = html.replace('<script src="notifs.js"></script>', '<script src="notifs.js"></script>\n<script src="offline.js"></script>', 1)
+    elif re.search(r"</body>", html, re.I):
+        html = re.sub(r"</body>", '<script src="offline.js"></script>\n</body>', html, count=1, flags=re.I)
+    else:
+        html = html + '\n<script src="offline.js"></script>'
 if 'name="mnd-ver"' not in html:
     if re.search(r"</head>", html, re.I):
         html = re.sub(r"</head>", MONDIAD + "\n</head>", html, count=1, flags=re.I)
     else:
         html = MONDIAD + "\n" + html
-if "window.flexPub" not in html:
-    if re.search(r"</head>", html, re.I):
-        html = re.sub(r"</head>", PUB_JS + "</head>", html, count=1, flags=re.I)
-    else:
-        html = PUB_JS + html
-# nom affiché dans l'onglet et dans la liste des applications
+if False:  # publicité désactivée pour le moment (voir la confidentialité et les déclarations Play avant de la réactiver)
+    if "window.flexPub" not in html:
+        if re.search(r"</head>", html, re.I):
+            html = re.sub(r"</head>", PUB_JS + "</head>", html, count=1, flags=re.I)
+        else:
+            html = PUB_JS + html
 html = re.sub(r"<title>[^<]*</title>", "<title>Flex Cyberpunk</title>", html, count=1, flags=re.I)
 
 page.write_text(html, encoding="utf-8")
