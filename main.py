@@ -10253,7 +10253,7 @@ def reinitialiser_partie(passer_au_suivant=False, niveau_cible=None):
         temps_restant_frames = 10 ** 9                      # Devil : aucun chrono
     plafond_temps_frames = int(temps_restant_frames * 1.65)
     liste_potions = []
-    minuteur_potion = random.randint(300, 600)
+    minuteur_potion = int(random.randint(300, 600) * STATS["gen_potion"])
     message_defaite = "SYSTÈME CORROMPU"
 
     joueur_x = niveau_data["depart"][1] * TAILLE_CASE + TAILLE_CASE / 2
@@ -10266,6 +10266,7 @@ def reinitialiser_partie(passer_au_suivant=False, niveau_cible=None):
     ondes_fx.clear()
     ETAT_FX["secousse"] = 0.0
     ETAT_JOUEUR["bouclier"], ETAT_JOUEUR["invuln"] = STATS["bouclier"], 0
+    ETAT_JOUEUR["secours"], ETAT_JOUEUR["regen"] = STATS["secours"], 0
     MISSION.update(drones=0, recompense=None, versee=False, duree=max(1, temps_restant_frames), defis_ok=[])
     if MODE_GRAPHIQUE == "REALISTE":
         img_joueur_actuel = img_joueur_droite
@@ -11109,58 +11110,88 @@ def dessiner_parametres():
 CHEMIN_BOUTIQUE = chemin_donnees("boutique_flex.json")
 
 # Articles à niveaux : clé, nom, description, prix de chaque niveau, libellé de l'effet pour le niveau 0, 1, 2...
+# (les prix sont volontairement élevés : une mission rapporte environ 300 pièces)
 BOUTIQUE_ARTICLES = [
     {"section": "ARMURE"},
     {"cle": "bouclier", "nom": "Bouclier énergétique", "desc": "Absorbe des coups de drone ou de Boss",
-     "prix": [150, 400, 900], "effets": ["Aucun", "1 coup", "2 coups", "3 coups"]},
+     "prix": [800, 2200, 5000], "effets": ["Aucun", "1 coup", "2 coups", "3 coups"]},
+    {"cle": "reactive", "nom": "Armure réactive", "desc": "Après un coup encaissé par le bouclier, tu restes invulnérable plus longtemps",
+     "prix": [900, 2400, 5200], "effets": ["Normale", "+0,5 s", "+1 s", "+1,5 s"]},
+    {"cle": "regen", "nom": "Bouclier régénérant", "desc": "Ton bouclier regagne des charges tout seul (il faut déjà posséder un bouclier)",
+     "prix": [1800, 4200, 8500], "effets": ["Aucune", "1 charge / 30 s", "1 charge / 22 s", "1 charge / 15 s"]},
+    {"cle": "secours", "nom": "Seconde chance", "desc": "Un coup fatal est annulé : tu repars aussitôt, invulnérable quelques secondes",
+     "prix": [3500, 9000], "effets": ["Aucune", "1 fois / mission", "2 fois / mission"]},
     {"section": "ARMES"},
     {"cle": "cadence", "nom": "Cadence de tir", "desc": "Tire plus vite quand tu maintiens TIR",
-     "prix": [100, 250, 500, 900], "effets": ["Normale", "+12%", "+28%", "+50%", "+80%"]},
+     "prix": [600, 1500, 3200, 6000], "effets": ["Normale", "+12%", "+28%", "+50%", "+80%"]},
     {"cle": "degats", "nom": "Puissance anti-Boss", "desc": "Plus de dégâts contre le Boss",
-     "prix": [200, 500, 1000], "effets": ["Normale", "+40%", "+80%", "+120%"]},
+     "prix": [900, 2400, 5200], "effets": ["Normale", "+40%", "+80%", "+120%"]},
     {"cle": "perfo", "nom": "Tir perforant", "desc": "Le laser traverse plusieurs drones",
-     "prix": [250, 600, 1200], "effets": ["Aucun", "1 drone", "2 drones", "3 drones"]},
-    {"section": "AMÉLIORATIONS"},
+     "prix": [1100, 2800, 6000], "effets": ["Aucun", "1 drone", "2 drones", "3 drones"]},
+    {"cle": "critique", "nom": "Tir critique", "desc": "Certains tirs font le double de dégâts contre le Boss",
+     "prix": [1000, 2600, 5600], "effets": ["Aucun", "8% de chance", "16% de chance", "25% de chance"]},
+    {"cle": "vit_balle", "nom": "Laser accéléré", "desc": "Ton laser file plus vite : plus difficile à rater",
+     "prix": [800, 2000, 4500], "effets": ["Normal", "+12%", "+25%", "+40%"]},
+    {"section": "GADGETS"},
     {"cle": "hack", "nom": "Hack accéléré", "desc": "Le CORE se pirate plus vite",
-     "prix": [150, 400, 800], "effets": ["Normal", "+25%", "+50%", "+80%"]},
+     "prix": [700, 1800, 4000], "effets": ["Normal", "+25%", "+50%", "+80%"]},
     {"cle": "potion", "nom": "Potions prolongées", "desc": "Chaque potion donne plus de temps",
-     "prix": [100, 300], "effets": ["+5 s", "+7 s", "+9 s"]},
+     "prix": [500, 1500], "effets": ["+5 s", "+7 s", "+9 s"]},
     {"cle": "chrono", "nom": "Chrono étendu", "desc": "Plus de temps au départ de la mission",
-     "prix": [150, 400, 800], "effets": ["+0 s", "+5 s", "+10 s", "+15 s"]},
+     "prix": [700, 1800, 4000], "effets": ["+0 s", "+5 s", "+10 s", "+15 s"]},
+    {"cle": "bottes", "nom": "Bottes turbo", "desc": "Tu cours plus vite pendant les missions",
+     "prix": [900, 2300, 5000], "effets": ["Normale", "+6%", "+12%", "+18%"]},
+    {"cle": "brouilleur", "nom": "Brouilleur de drones", "desc": "Les drones et le Boss se déplacent plus lentement",
+     "prix": [1200, 3000, 6500], "effets": ["Aucun", "-6%", "-12%", "-18%"]},
+    {"cle": "aimant", "nom": "Aimant à potions", "desc": "Tu ramasses les potions de plus loin",
+     "prix": [600, 1600], "effets": ["Normal", "+25 px", "+50 px"]},
+    {"cle": "gen_potion", "nom": "Générateur de potions", "desc": "Les potions apparaissent plus souvent",
+     "prix": [800, 2200, 4800], "effets": ["Normal", "-20% d'attente", "-35% d'attente", "-50% d'attente"]},
     {"section": "SKINS DE LASER"},
 ]
 # Skins : identifiant, nom, prix, couleur du laser, couleur de sa traînée
 SKINS_LASER = [
     # --- COMMUNS
     ("cyan", "Cyan néon", 0, (0, 235, 255), (0, 80, 150)),
-    ("rose", "Rose synthwave", 150, (255, 70, 200), (140, 20, 100)),
-    ("acide", "Vert acide", 150, (170, 255, 0), (70, 120, 0)),
-    ("rouge", "Rouge alerte", 200, (255, 60, 60), (130, 10, 20)),
-    ("blanc", "Blanc glacé", 200, (235, 245, 255), (90, 120, 160)),
+    ("rose", "Rose synthwave", 600, (255, 70, 200), (140, 20, 100)),
+    ("acide", "Vert acide", 600, (170, 255, 0), (70, 120, 0)),
+    ("rouge", "Rouge alerte", 800, (255, 60, 60), (130, 10, 20)),
+    ("blanc", "Blanc glacé", 800, (235, 245, 255), (90, 120, 160)),
+    ("orange", "Orange solaire", 700, (255, 150, 40), (140, 60, 0)),
+    ("turquoise", "Turquoise lagon", 700, (40, 230, 210), (0, 90, 100)),
+    ("citron", "Citron flash", 900, (255, 245, 80), (130, 120, 0)),
     # --- RARES
-    ("or", "Or électrique", 350, (255, 205, 50), (140, 90, 0)),
-    ("violet", "Violet plasma", 350, (175, 95, 255), (80, 30, 150)),
-    ("magenta", "Magenta pulsar", 500, (255, 0, 160), (110, 0, 90)),
-    ("azur", "Bleu électrique", 500, (60, 140, 255), (10, 50, 150)),
-    ("lave", "Lave en fusion", 700, (255, 120, 20), (150, 30, 0)),
-    ("emeraude", "Émeraude toxique", 700, (40, 255, 150), (0, 100, 60)),
+    ("or", "Or électrique", 1800, (255, 205, 50), (140, 90, 0)),
+    ("violet", "Violet plasma", 1800, (175, 95, 255), (80, 30, 150)),
+    ("magenta", "Magenta pulsar", 2400, (255, 0, 160), (110, 0, 90)),
+    ("azur", "Bleu électrique", 2400, (60, 140, 255), (10, 50, 150)),
+    ("lave", "Lave en fusion", 3200, (255, 120, 20), (150, 30, 0)),
+    ("emeraude", "Émeraude toxique", 3200, (40, 255, 150), (0, 100, 60)),
+    ("corail", "Corail néon", 2000, (255, 110, 120), (140, 30, 50)),
+    ("indigo", "Indigo profond", 2600, (110, 100, 255), (30, 20, 130)),
+    ("menthe", "Menthe polaire", 3000, (150, 255, 200), (30, 130, 100)),
     # --- ÉPIQUES
-    ("aurore", "Aurore boréale", 1800, (120, 255, 220), (130, 60, 200)),
-    ("venin", "Venin radioactif", 2200, (200, 255, 40), (40, 110, 20)),
-    ("rubis", "Rubis sang", 2500, (255, 30, 90), (100, 0, 40)),
-    ("glace", "Cristal polaire", 3000, (190, 240, 255), (60, 150, 230)),
-    # --- LÉGENDAIRES (les deux derniers sont animés)
-    ("soleil_noir", "Soleil noir", 5000, (255, 255, 255), (70, 0, 140)),
-    ("arcenciel", "Arc-en-ciel", 6500, (255, 0, 0), (120, 0, 0)),
-    ("flex_pulse", "Flex Pulse", 8500, (0, 235, 255), (255, 0, 180)),
+    ("aurore", "Aurore boréale", 6000, (120, 255, 220), (130, 60, 200)),
+    ("venin", "Venin radioactif", 7000, (200, 255, 40), (40, 110, 20)),
+    ("rubis", "Rubis sang", 8000, (255, 30, 90), (100, 0, 40)),
+    ("glace", "Cristal polaire", 9500, (190, 240, 255), (60, 150, 230)),
+    ("pourpre", "Pourpre royal", 6500, (200, 80, 255), (70, 0, 120)),
+    ("braise", "Braise ardente", 8500, (255, 190, 60), (190, 40, 0)),
+    ("nebuleuse", "Nébuleuse", 10500, (255, 140, 230), (60, 40, 180)),
+    # --- LÉGENDAIRES (les deux animés sont Arc-en-ciel et Flex Pulse)
+    ("soleil_noir", "Soleil noir", 16000, (255, 255, 255), (70, 0, 140)),
+    ("obsidienne", "Obsidienne", 17000, (150, 90, 255), (8, 0, 30)),
+    ("arcenciel", "Arc-en-ciel", 20000, (255, 0, 0), (120, 0, 0)),
+    ("diamant", "Diamant pur", 24000, (225, 250, 255), (110, 200, 255)),
+    ("flex_pulse", "Flex Pulse", 28000, (0, 235, 255), (255, 0, 180)),
     # --- EXCLUSIF : jamais en vente, débloqué en terminant tous les défis de 3 semaines
     ("champion", "Champion Flex", 0, (255, 215, 0), (255, 80, 0)),
 ]
 # Rareté de chaque skin : C = commun, R = rare, E = épique, L = légendaire
-RARETE_SKIN = {"cyan": "C", "rose": "C", "acide": "C", "rouge": "C", "blanc": "C",
-               "or": "R", "violet": "R", "magenta": "R", "azur": "R", "lave": "R", "emeraude": "R",
-               "aurore": "E", "venin": "E", "rubis": "E", "glace": "E",
-               "soleil_noir": "L", "arcenciel": "L", "flex_pulse": "L", "champion": "L"}
+RARETE_SKIN = {"cyan": "C", "rose": "C", "acide": "C", "rouge": "C", "blanc": "C", "orange": "C", "turquoise": "C", "citron": "C",
+               "or": "R", "violet": "R", "magenta": "R", "azur": "R", "lave": "R", "emeraude": "R", "corail": "R", "indigo": "R", "menthe": "R",
+               "aurore": "E", "venin": "E", "rubis": "E", "glace": "E", "pourpre": "E", "braise": "E", "nebuleuse": "E",
+               "obsidienne": "L", "soleil_noir": "L", "arcenciel": "L", "diamant": "L", "flex_pulse": "L", "champion": "L"}
 EXCLUSIFS = ("champion",)                      # skins qu'on ne peut pas acheter
 RARETES_INFO = {"C": ("COMMUN", (170, 180, 200)), "R": ("RARE", (60, 150, 255)),
                 "E": ("ÉPIQUE", (190, 100, 255)), "L": ("LÉGENDAIRE", (255, 200, 50))}
@@ -11171,10 +11202,11 @@ DEFIS_VIDE = {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": 
               "diff": 3, "precedents": []}
 BOUTIQUE = {"pieces": 0, "niveaux": {}, "skins": ["cyan"], "skin_actif": "cyan", "faits": [], "etoiles": {},
             "defis": dict(DEFIS_VIDE), "santa_fait": False, "skin_noel": False, "skin_noel_actif": False, "persos": []}
-STATS = {"bouclier": 0, "cadence": 8, "degats": 1.0, "perfo": 0, "hack": 1.0, "potion": 0, "chrono": 0}
+STATS = {"bouclier": 0, "cadence": 8, "degats": 1.0, "perfo": 0, "hack": 1.0, "potion": 0, "chrono": 0,
+         "reactive": 0, "regen": 0, "secours": 0, "critique": 0.0, "vit_balle": 1.0, "bottes": 1.0, "brouilleur": 1.0, "aimant": 0, "gen_potion": 1.0}
 LASER = {"main": SKINS_LASER[0][3], "trail": SKINS_LASER[0][4]}
 MISSION = {"drones": 0, "recompense": None, "versee": False, "duree": 1, "defis_ok": []}      # suivi de la mission en cours
-ETAT_JOUEUR = {"bouclier": 0, "invuln": 0}                         # bouclier restant et invulnérabilité (en pas de logique)
+ETAT_JOUEUR = {"bouclier": 0, "invuln": 0, "secours": 0, "regen": 0}                         # bouclier restant et invulnérabilité (en pas de logique)
 BQ = {"scroll": 0.0, "drag": False, "id": None, "y": 0.0, "x0": 0.0, "y0": 0.0, "moved": False,
       "zones": [], "msg": "", "msg_couleur": VERT_FLUO, "msg_t": -10000}
 
@@ -11229,6 +11261,15 @@ def recalculer_stats():
     STATS["hack"] = (1.0, 1.25, 1.5, 1.8)[n.get("hack", 0)]
     STATS["potion"] = (0, 120, 240)[n.get("potion", 0)]
     STATS["chrono"] = (0, 300, 600, 900)[n.get("chrono", 0)]
+    STATS["reactive"] = (0, 30, 60, 90)[n.get("reactive", 0)]                  # images d'invulnérabilité en plus après un coup absorbé
+    STATS["regen"] = (0, 1800, 1320, 900)[n.get("regen", 0)]                   # images entre deux charges de bouclier (0 = aucune)
+    STATS["secours"] = n.get("secours", 0)
+    STATS["critique"] = (0.0, 0.08, 0.16, 0.25)[n.get("critique", 0)]
+    STATS["vit_balle"] = (1.0, 1.12, 1.25, 1.40)[n.get("vit_balle", 0)]
+    STATS["bottes"] = (1.0, 1.06, 1.12, 1.18)[n.get("bottes", 0)]
+    STATS["brouilleur"] = (1.0, 0.94, 0.88, 0.82)[n.get("brouilleur", 0)]
+    STATS["aimant"] = (0, 25, 50)[n.get("aimant", 0)]
+    STATS["gen_potion"] = (1.0, 0.8, 0.65, 0.5)[n.get("gen_potion", 0)]
 
 
 def couleurs_skin(sid):
@@ -11285,8 +11326,15 @@ def subir_degats(message):
         return False
     if ETAT_JOUEUR["bouclier"] > 0:
         ETAT_JOUEUR["bouclier"] -= 1
-        ETAT_JOUEUR["invuln"] = 90
+        ETAT_JOUEUR["invuln"] = 90 + STATS["reactive"]
         creer_explosion(joueur_x, joueur_y, LASER["main"], 18, 6.0, 5.0)
+        if SON_ACTIF:
+            son_explosion.play()
+        return False
+    if ETAT_JOUEUR.get("secours", 0) > 0:               # article « Seconde chance » : le coup fatal est annulé
+        ETAT_JOUEUR["secours"] -= 1
+        ETAT_JOUEUR["invuln"] = 150
+        creer_explosion(joueur_x, joueur_y, (255, 230, 120), 24, 7.0, 5.0)
         if SON_ACTIF:
             son_explosion.play()
         return False
@@ -11380,9 +11428,13 @@ def traiter_tap_boutique(x, y):
     for rect, genre, cle in BQ["zones"]:
         if rect.collidepoint(x, y):
             if genre == "niveau":
+                BQ["sel"] = ("art", cle)
                 acheter_niveau(cle)
             elif genre == "skin":
+                BQ["sel"] = ("skin", cle)
                 acheter_ou_equiper_skin(cle)
+            elif genre == "carte":
+                BQ["sel"] = cle
             elif genre == "retour":
                 lancer_transition(("etat", ETAT_MENU))
             return
@@ -11754,119 +11806,260 @@ def _bouton_achat(rect, texte, couleur, actif=True, plein=False):
         ecran.blit(t, (rect.centerx - t.get_width() // 2, rect.centery - t.get_height() // 2))
 
 
+def _bq_icone(cle, cx, cy, col):
+    """Petite icône dessinée par le code pour chaque article."""
+    P = DRAW
+    if cle in ("bouclier", "reactive", "regen"):
+        P.polygon(ecran, col, [(cx - 16, cy - 18), (cx + 16, cy - 18), (cx + 16, cy + 2), (cx, cy + 20), (cx - 16, cy + 2)], 3)
+        if cle == "reactive":
+            P.lines(ecran, col, False, [(cx + 4, cy - 12), (cx - 5, cy + 1), (cx + 5, cy + 1), (cx - 4, cy + 13)], 3)
+        elif cle == "regen":
+            P.line(ecran, col, (cx - 8, cy - 2), (cx + 8, cy - 2), 3)
+            P.line(ecran, col, (cx, cy - 10), (cx, cy + 6), 3)
+        else:
+            P.circle(ecran, col, (cx, cy - 2), 5, 2)
+    elif cle == "secours":
+        P.circle(ecran, col, (cx - 8, cy - 6), 9)
+        P.circle(ecran, col, (cx + 8, cy - 6), 9)
+        P.polygon(ecran, col, [(cx - 16, cy - 2), (cx + 16, cy - 2), (cx, cy + 18)])
+    elif cle == "cadence":
+        for k in (-10, 0, 10):
+            P.line(ecran, col, (cx - 16, cy + k), (cx + 6, cy + k), 4)
+            P.circle(ecran, col, (cx + 14, cy + k), 3)
+    elif cle == "degats":
+        for k in range(8):
+            a = k * math.pi / 4
+            r2 = 21 if k % 2 == 0 else 14
+            P.line(ecran, col, (cx + math.cos(a) * 6, cy + math.sin(a) * 6), (cx + math.cos(a) * r2, cy + math.sin(a) * r2), 3)
+        P.circle(ecran, col, (cx, cy), 6)
+    elif cle == "perfo":
+        P.line(ecran, col, (cx - 20, cy), (cx + 14, cy), 4)
+        P.polygon(ecran, col, [(cx + 12, cy - 7), (cx + 22, cy), (cx + 12, cy + 7)])
+        for k in (-6, 6):
+            P.line(ecran, col, (cx + k, cy - 16), (cx + k, cy + 16), 2)
+    elif cle == "critique":
+        P.circle(ecran, col, (cx, cy), 14, 3)
+        P.line(ecran, col, (cx - 22, cy), (cx - 8, cy), 3)
+        P.line(ecran, col, (cx + 8, cy), (cx + 22, cy), 3)
+        P.line(ecran, col, (cx, cy - 22), (cx, cy - 8), 3)
+        P.line(ecran, col, (cx, cy + 8), (cx, cy + 22), 3)
+        P.circle(ecran, col, (cx, cy), 3)
+    elif cle == "vit_balle":
+        P.line(ecran, col, (cx - 22, cy), (cx + 2, cy), 2)
+        P.line(ecran, col, (cx - 16, cy - 8), (cx + 6, cy - 8), 2)
+        P.line(ecran, col, (cx - 16, cy + 8), (cx + 6, cy + 8), 2)
+        P.circle(ecran, col, (cx + 14, cy), 6)
+    elif cle == "hack":
+        P.rect(ecran, col, (cx - 12, cy - 12, 24, 24), 3, border_radius=4)
+        for k in (-6, 0, 6):
+            P.line(ecran, col, (cx + k, cy - 18), (cx + k, cy - 12), 2)
+            P.line(ecran, col, (cx + k, cy + 12), (cx + k, cy + 18), 2)
+        P.circle(ecran, col, (cx, cy), 3)
+    elif cle in ("potion", "gen_potion"):
+        P.polygon(ecran, col, [(cx - 5, cy - 18), (cx + 5, cy - 18), (cx + 5, cy - 6), (cx + 15, cy + 15), (cx - 15, cy + 15), (cx - 5, cy - 6)], 3)
+        if cle == "gen_potion":
+            P.line(ecran, col, (cx - 6, cy + 5), (cx + 6, cy + 5), 3)
+            P.line(ecran, col, (cx, cy - 1), (cx, cy + 11), 3)
+    elif cle == "chrono":
+        P.circle(ecran, col, (cx, cy), 17, 3)
+        P.line(ecran, col, (cx, cy), (cx, cy - 11), 3)
+        P.line(ecran, col, (cx, cy), (cx + 8, cy + 3), 3)
+    elif cle == "bottes":
+        for k in (-9, 5):
+            P.lines(ecran, col, False, [(cx + k - 6, cy - 13), (cx + k + 6, cy), (cx + k - 6, cy + 13)], 4)
+    elif cle == "brouilleur":
+        P.circle(ecran, col, (cx, cy), 4)
+        for r in (10, 17, 24):
+            P.arc(ecran, col, (cx - r, cy - r, 2 * r, 2 * r), -0.9, 0.9, 3)
+            P.arc(ecran, col, (cx - r, cy - r, 2 * r, 2 * r), math.pi - 0.9, math.pi + 0.9, 3)
+    elif cle == "aimant":
+        P.rect(ecran, col, (cx - 16, cy - 14, 9, 18))
+        P.rect(ecran, col, (cx + 7, cy - 14, 9, 18))
+        P.arc(ecran, col, (cx - 16, cy - 8, 32, 30), math.pi, 2 * math.pi, 8)
+        P.rect(ecran, ROUGE_ALERTE, (cx - 16, cy - 14, 9, 6))
+        P.rect(ecran, BLEU_CYBER, (cx + 7, cy - 14, 9, 6))
+    else:
+        P.circle(ecran, col, (cx, cy), 14, 3)
+
+
+def _bq_fit(surf, largeur):
+    """Rétrécit un texte trop large pour sa case."""
+    if surf.get_width() <= largeur:
+        return surf
+    return pygame.transform.smoothscale(surf, (largeur, max(1, int(surf.get_height() * largeur / surf.get_width()))))
+
+
+def _bq_prix(p):
+    return "{:,}".format(p).replace(",", " ")
+
+
 def dessiner_boutique():
     dessiner_fond_menu()
-    pw = min(780, LARGEUR - 40)
+    pw = min(1120, LARGEUR - 30)
     px0 = LARGEUR // 2 - pw // 2
     dessiner_panneau_neon(px0, pw, JAUNE_CYBER, False, 215)
     dessiner_titre_glitch("BOUTIQUE", police_titre, LARGEUR // 2, 50)
     dessiner_pieces(LARGEUR - 170, 52)
 
-    y_zone, h_carte, pas = 130, 92, 104
-    nb_sections = sum(1 for a in BOUTIQUE_ARTICLES if "section" in a)
-    nb_articles = len(BOUTIQUE_ARTICLES) - nb_sections
+    y_zone, h_barre = 120, 104
+    y_fin = HAUTEUR - h_barre - 8                           # le contenu défile au-dessus du bandeau d'infos
+    marge, ecart, cols = 26, 12, 5
+    cw = (pw - 2 * marge - (cols - 1) * ecart) // cols
+    ch, pas_l, h_titre = 208, 220, 50
     skins_visibles = [sk for sk in SKINS_LASER if sk[0] not in EXCLUSIFS or sk[0] in BOUTIQUE["skins"]]
-    hauteur_contenu = nb_sections * 50 + (nb_articles + len(skins_visibles)) * pas + 60
-    hauteur_visible = HAUTEUR - y_zone - 8
+
+    # ----- on range les articles : un titre par section, puis des rangées de 5 cartes
+    blocs, courant = [], None
+    for art in BOUTIQUE_ARTICLES:
+        if "section" in art:
+            blocs.append(("titre", art["section"]))
+            courant = []
+            blocs.append(("rangee", courant))
+            continue
+        if len(courant) >= cols:
+            courant = []
+            blocs.append(("rangee", courant))
+        courant.append(("art", art))
+    for sk in skins_visibles:
+        if len(courant) >= cols:
+            courant = []
+            blocs.append(("rangee", courant))
+        courant.append(("skin", sk))
+    blocs = [b for b in blocs if not (b[0] == "rangee" and not b[1])]
+    hauteur_contenu = sum(h_titre if b[0] == "titre" else pas_l for b in blocs) + 20
+    hauteur_visible = y_fin - y_zone
     defil_max = max(0, hauteur_contenu - hauteur_visible)
     BQ["scroll"] = max(-defil_max, min(0, BQ["scroll"]))
 
     zones = [(rect_retour_infos, "retour", None)]
     couleurs_section = (ROSE_SYNTH, ROUGE_ALERTE, BLEU_CYBER, VIOLET_CYBER)
-    idx_section = 0
+    idx_section = -1
+    sel = BQ.get("sel")
+    clip = pygame.Rect(px0 - 14, y_zone, pw + 28, y_fin - y_zone)
+    ecran.set_clip(clip)
     y = y_zone + 6 + BQ["scroll"]
-    ecran.set_clip(pygame.Rect(px0 - 14, y_zone, pw + 28, HAUTEUR - y_zone))
-
-    def entete(titre, y_):
-        nonlocal idx_section
-        col = couleurs_section[idx_section % 4]
-        idx_section += 1
-        if y_zone - 50 < y_ < HAUTEUR:
-            t = rendu_texte(police_jeu, titre, True, col)
-            ecran.blit(t, (px0 + 28, int(y_ + 8)))
-            DRAW.line(ecran, eclaircir(col, 0.5), (px0 + 28, int(y_ + 40)), (px0 + pw - 28, int(y_ + 40)), 2)
-
-    def carte(y_):
-        r = pygame.Rect(px0 + 24, int(y_), pw - 48, h_carte)
-        DRAW.rect(ecran, (10, 13, 28), r, border_radius=12)
-        DRAW.rect(ecran, eclaircir(BLEU_CYBER, 0.35), r, 2, border_radius=12)
-        return r
-
-    def zone_visible(r):
-        return y_zone + 8 < r.centery < HAUTEUR - 8
-
-    for art in BOUTIQUE_ARTICLES:
-        if "section" in art:
-            entete(art["section"], y)
-            y += 50
-            if art["section"] == "SKINS DE LASER":
-                break
+    for genre_bloc, contenu in blocs:
+        if genre_bloc == "titre":
+            idx_section += 1
+            col = couleurs_section[idx_section % 4]
+            if y_zone - h_titre < y < y_fin:
+                t = rendu_texte(police_jeu, contenu, True, col)
+                ecran.blit(t, (px0 + 28, int(y + 8)))
+                DRAW.line(ecran, eclaircir(col, 0.5), (px0 + 28, int(y + 40)), (px0 + pw - 28, int(y + 40)), 2)
+            y += h_titre
             continue
-        if y_zone - h_carte < y < HAUTEUR:
-            cle = art["cle"]
-            niv = niveau_article(cle)
-            r = carte(y)
-            ecran.blit(rendu_texte(police_aide, art["nom"], True, BLANC_NEON), (r.x + 18, r.y + 10))
-            ecran.blit(rendu_texte(police_petite, art["desc"], True, (150, 160, 190)), (r.x + 18, r.y + 40))
-            for k in range(len(art["prix"])):                                     # pastilles de niveau
-                c = (r.x + 24 + k * 22, r.y + 74)
-                if k < niv:
-                    DRAW.circle(ecran, JAUNE_CYBER, c, 8)
+        if y_zone - ch < y < y_fin:
+            for i, (genre, obj) in enumerate(contenu):
+                r = pygame.Rect(px0 + marge + i * (cw + ecart), int(y), cw, ch)
+                rb = pygame.Rect(r.x + 10, r.bottom - 46, cw - 20, 38)
+                if genre == "art":
+                    cle = obj["cle"]
+                    niv = niveau_article(cle)
+                    maxi = len(obj["prix"])
+                    col = couleurs_section[idx_section % 4]
+                    choisi = sel == ("art", cle)
+                    DRAW.rect(ecran, (10, 13, 28), r, border_radius=12)
+                    DRAW.rect(ecran, JAUNE_CYBER if choisi else eclaircir(col, 0.3), r, 3 if choisi else 2, border_radius=12)
+                    _bq_icone(cle, r.centerx, r.y + 38, col if niv < maxi else JAUNE_CYBER)
+                    for j, ligne in enumerate(_libre_wrap(obj["nom"], police_petite, cw - 14)[:2]):
+                        t = rendu_texte(police_petite, ligne, True, BLANC_NEON)
+                        ecran.blit(t, (r.centerx - t.get_width() // 2, r.y + 72 + j * 22))
+                    x_p = r.centerx - (maxi * 18) // 2 + 9
+                    for k in range(maxi):                                              # pastilles de niveau
+                        if k < niv:
+                            DRAW.circle(ecran, JAUNE_CYBER, (x_p + k * 18, r.y + 128), 6)
+                        else:
+                            DRAW.circle(ecran, (60, 70, 100), (x_p + k * 18, r.y + 128), 6, 2)
+                    t = _bq_fit(rendu_texte(police_petite, obj["effets"][niv], True, CYAN_NEON), cw - 12)
+                    ecran.blit(t, (r.centerx - t.get_width() // 2, r.y + 142))
+                    if niv >= maxi:
+                        _bouton_achat(rb, "NIVEAU MAX", JAUNE_CYBER, actif=False)
+                        bouton_zone = None
+                    else:
+                        prix = obj["prix"][niv]
+                        ok = BOUTIQUE["pieces"] >= prix
+                        _bouton_achat(rb, (f"ACHETER  {_bq_prix(prix)}" if cw >= 175 else _bq_prix(prix)), JAUNE_CYBER, actif=ok, plein=ok)
+                        bouton_zone = (rb, "niveau", cle)
+                    ident = ("art", cle)
                 else:
-                    DRAW.circle(ecran, (60, 70, 100), c, 8, 2)
-            ecran.blit(rendu_texte(police_petite, art["effets"][niv], True, CYAN_NEON), (r.x + 24 + len(art["prix"]) * 22 + 6, r.y + 66))
-            rb = pygame.Rect(r.right - 218, r.y + 20, 200, 52)
-            if niv >= len(art["prix"]):
-                _bouton_achat(rb, "NIVEAU MAX", JAUNE_CYBER, actif=False)
-            else:
-                prix = art["prix"][niv]
-                _bouton_achat(rb, f"ACHETER  {prix}", JAUNE_CYBER, actif=BOUTIQUE["pieces"] >= prix, plein=BOUTIQUE["pieces"] >= prix)
-                if zone_visible(rb):
-                    zones.append((rb, "niveau", cle))
-            if niv < len(art["prix"]) and BOUTIQUE["pieces"] < art["prix"][niv] and zone_visible(rb):
-                zones.append((rb, "niveau", cle))
-        y += pas
-
-    for sid, nom, prix, principal, traine in skins_visibles:
-        if y_zone - h_carte < y < HAUTEUR:
-            r = carte(y)
-            principal, traine = couleurs_skin(sid)
-            lib_rar, col_rar = RARETES_INFO[RARETE_SKIN.get(sid, "C")]
-            DRAW.rect(ecran, col_rar, r, 2, border_radius=12)
-            t_nom = rendu_texte(police_aide, nom, True, BLANC_NEON)
-            ecran.blit(t_nom, (r.x + 90, r.y + 12))
-            ecran.blit(rendu_texte(police_petite, lib_rar, True, col_rar), (r.x + 90 + t_nom.get_width() + 12, r.y + 18))
-            DRAW.line(ecran, traine, (r.x + 24, r.centery + 10), (r.x + 64, r.centery - 10), 9)
-            DRAW.line(ecran, principal, (r.x + 30, r.centery + 7), (r.x + 64, r.centery - 10), 5)
-            DRAW.circle(ecran, BLANC_NEON, (r.x + 64, r.centery - 10), 4)
-            possede = sid in BOUTIQUE["skins"]
-            etat_txt = "Équipé" if BOUTIQUE["skin_actif"] == sid else ("Possédé" if possede else f"{prix} pièces")
-            ecran.blit(rendu_texte(police_petite, etat_txt, True, VERT_FLUO if possede else JAUNE_CYBER), (r.x + 90, r.y + 50))
-            rb = pygame.Rect(r.right - 218, r.y + 20, 200, 52)
-            if BOUTIQUE["skin_actif"] == sid:
-                _bouton_achat(rb, "ÉQUIPÉ", VERT_FLUO, actif=False)
-            elif possede:
-                _bouton_achat(rb, "ÉQUIPER", VERT_FLUO)
-            else:
-                _bouton_achat(rb, f"ACHETER  {prix}", JAUNE_CYBER, actif=BOUTIQUE["pieces"] >= prix, plein=BOUTIQUE["pieces"] >= prix)
-            if BOUTIQUE["skin_actif"] != sid and zone_visible(rb):
-                zones.append((rb, "skin", sid))
-        y += pas
+                    sid, nom, prix, _p, _t = obj
+                    principal, traine = couleurs_skin(sid)
+                    lib_rar, col_rar = RARETES_INFO[RARETE_SKIN.get(sid, "C")]
+                    choisi = sel == ("skin", sid)
+                    DRAW.rect(ecran, (10, 13, 28), r, border_radius=12)
+                    DRAW.rect(ecran, JAUNE_CYBER if choisi else col_rar, r, 3 if choisi else 2, border_radius=12)
+                    lx, ly = r.centerx, r.y + 40
+                    DRAW.line(ecran, traine, (lx - 34, ly + 16), (lx + 30, ly - 16), 11)
+                    DRAW.line(ecran, principal, (lx - 30, ly + 13), (lx + 30, ly - 16), 6)
+                    DRAW.circle(ecran, BLANC_NEON, (lx + 30, ly - 16), 5)
+                    for j, ligne in enumerate(_libre_wrap(nom, police_petite, cw - 14)[:2]):
+                        t = rendu_texte(police_petite, ligne, True, BLANC_NEON)
+                        ecran.blit(t, (r.centerx - t.get_width() // 2, r.y + 72 + j * 22))
+                    t = rendu_texte(police_petite, lib_rar, True, col_rar)
+                    ecran.blit(t, (r.centerx - t.get_width() // 2, r.y + 122))
+                    possede = sid in BOUTIQUE["skins"]
+                    etat_txt = "Équipé" if BOUTIQUE["skin_actif"] == sid else ("Possédé" if possede else f"{_bq_prix(prix)} pièces")
+                    t = _bq_fit(rendu_texte(police_petite, etat_txt, True, VERT_FLUO if possede else JAUNE_CYBER), cw - 12)
+                    ecran.blit(t, (r.centerx - t.get_width() // 2, r.y + 144))
+                    if BOUTIQUE["skin_actif"] == sid:
+                        _bouton_achat(rb, "ÉQUIPÉ", VERT_FLUO, actif=False)
+                        bouton_zone = None
+                    elif possede:
+                        _bouton_achat(rb, "ÉQUIPER", VERT_FLUO)
+                        bouton_zone = (rb, "skin", sid)
+                    else:
+                        ok = BOUTIQUE["pieces"] >= prix
+                        _bouton_achat(rb, (f"ACHETER  {_bq_prix(prix)}" if cw >= 175 else _bq_prix(prix)), JAUNE_CYBER, actif=ok, plein=ok)
+                        bouton_zone = (rb, "skin", sid)
+                    ident = ("skin", sid)
+                if bouton_zone is not None and clip.collidepoint(rb.center):
+                    zones.append(bouton_zone)
+                vis = r.clip(clip)
+                if vis.width > 0 and vis.height > 0:
+                    zones.append((vis, "carte", ident))
+        y += pas_l
     ecran.set_clip(None)
     BQ["zones"] = zones
 
     if defil_max > 0:
         x_barre, haut_piste = px0 + pw - 9, y_zone + 6
-        long_piste = HAUTEUR - y_zone - 22
+        long_piste = y_fin - y_zone - 12
         long_pouce = max(30, int(long_piste * hauteur_visible / float(hauteur_contenu)))
         y_pouce = haut_piste + int((long_piste - long_pouce) * (-BQ["scroll"]) / float(defil_max))
         DRAW.rect(ecran, (16, 20, 40), (x_barre, haut_piste, 4, long_piste), border_radius=2)
         DRAW.rect(ecran, JAUNE_CYBER, (x_barre, y_pouce, 4, long_pouce), border_radius=2)
 
+    # ----- bandeau d'infos : détails de l'article touché
+    bar = pygame.Rect(px0 + 20, HAUTEUR - h_barre, pw - 40, h_barre - 10)
+    DRAW.rect(ecran, (8, 10, 22), bar, border_radius=12)
+    DRAW.rect(ecran, eclaircir(JAUNE_CYBER, 0.3), bar, 2, border_radius=12)
+    if sel is None:
+        t = rendu_texte(police_petite, "Touche un article pour voir ses détails", True, (150, 160, 190))
+        ecran.blit(t, (bar.centerx - t.get_width() // 2, bar.centery - t.get_height() // 2))
+    elif sel[0] == "art" and sel[1] in ARTICLES_NIVEAUX:
+        art = ARTICLES_NIVEAUX[sel[1]]
+        niv = niveau_article(sel[1])
+        ecran.blit(rendu_texte(police_aide, art["nom"], True, JAUNE_CYBER), (bar.x + 18, bar.y + 8))
+        ecran.blit(_bq_fit(rendu_texte(police_petite, art["desc"], True, BLANC_NEON), bar.width - 36), (bar.x + 18, bar.y + 38))
+        if niv < len(art["prix"]):
+            ligne = f"Actuel : {art['effets'][niv]}     >     Niveau suivant : {art['effets'][niv + 1]}     ({_bq_prix(art['prix'][niv])} pièces)"
+        else:
+            ligne = f"Niveau maximum atteint : {art['effets'][niv]}"
+        ecran.blit(_bq_fit(rendu_texte(police_petite, ligne, True, CYAN_NEON), bar.width - 36), (bar.x + 18, bar.y + 64))
+    elif sel[0] == "skin":
+        for sid, nom, prix, _p, _t in SKINS_LASER:
+            if sid == sel[1]:
+                lib_rar, col_rar = RARETES_INFO[RARETE_SKIN.get(sid, "C")]
+                ecran.blit(rendu_texte(police_aide, nom, True, col_rar), (bar.x + 18, bar.y + 8))
+                ecran.blit(rendu_texte(police_petite, "Couleur de ton laser · rareté " + lib_rar.lower(), True, BLANC_NEON), (bar.x + 18, bar.y + 38))
+                txt = "Possédé" if sid in BOUTIQUE["skins"] else f"Prix : {_bq_prix(prix)} pièces"
+                ecran.blit(rendu_texte(police_petite, txt, True, VERT_FLUO if sid in BOUTIQUE["skins"] else JAUNE_CYBER), (bar.x + 18, bar.y + 64))
+                break
+
     if BQ["msg"] and pygame.time.get_ticks() - BQ["msg_t"] < 2200:
         tm = rendu_texte(police_aide, BQ["msg"], True, BQ["msg_couleur"])
-        ecran.blit(obtenir_voile(tm.get_width() + 40, 44, (5, 6, 16, 235)), (LARGEUR // 2 - tm.get_width() // 2 - 20, HAUTEUR - 66))
-        ecran.blit(tm, (LARGEUR // 2 - tm.get_width() // 2, HAUTEUR - 56))
+        ecran.blit(obtenir_voile(tm.get_width() + 40, 44, (5, 6, 16, 235)), (LARGEUR // 2 - tm.get_width() // 2 - 20, y_fin - 52))
+        ecran.blit(tm, (LARGEUR // 2 - tm.get_width() // 2, y_fin - 42))
 
     bouton_neon(rect_retour_infos, ROUGE_ALERTE, "< RETOUR", police_bouton)
 
@@ -11988,6 +12181,8 @@ def _hack():
 
 def _facteur_vitesse():
     f = 1.0
+    if etat_actuel == ETAT_JEU:
+        f *= STATS["bottes"]                                    # article « Bottes turbo » (missions seulement)
     if POUV.get("t_sprint", 0) > 0:
         f *= 1.8
     if _cfg().get("faufile") and POUV.get("contre_mur"):
@@ -11999,7 +12194,7 @@ def _facteur_ennemi(x, y):
     f = 0.45 if POUV.get("t_ralenti", 0) > 0 else 1.0
     if _cfg().get("antenne") and math.hypot(x - joueur_x, y - joueur_y) < 260:
         f *= 0.75
-    return f
+    return f * STATS["brouilleur"]                                # article « Brouilleur de drones »
 
 
 def _facteur_boule():
@@ -14825,6 +15020,13 @@ async def main():
                 _maj_pouvoirs()
                 if ETAT_JOUEUR["invuln"] > 0:
                     ETAT_JOUEUR["invuln"] -= 1
+                if STATS["regen"] and STATS["bouclier"] > 0 and ETAT_JOUEUR["bouclier"] < STATS["bouclier"]:
+                    ETAT_JOUEUR["regen"] += 1
+                    if ETAT_JOUEUR["regen"] >= STATS["regen"]:
+                        ETAT_JOUEUR["regen"] = 0
+                        ETAT_JOUEUR["bouclier"] += 1
+                else:
+                    ETAT_JOUEUR["regen"] = 0
                 if temps_restant_frames <= 0:
                     partie_perdue = True
                     message_defaite = "TEMPS ÉCOULÉ"
@@ -14836,10 +15038,10 @@ async def main():
                     if minuteur_potion <= 0 and len(liste_potions) < 3:
                         px_potion, py_potion = position_spawn_potion(CARTE)
                         liste_potions.append([px_potion, py_potion])
-                        minuteur_potion = random.randint(300, 600)
+                        minuteur_potion = int(random.randint(300, 600) * STATS["gen_potion"])
 
                 for potion in liste_potions[:]:
-                    if math.hypot(joueur_x - potion[0], joueur_y - potion[1]) < (TAILLE_PERSO / 2 + 25):
+                    if math.hypot(joueur_x - potion[0], joueur_y - potion[1]) < (TAILLE_PERSO / 2 + 25 + STATS["aimant"]):
                         liste_potions.remove(potion)
                         temps_restant_frames = min(temps_restant_frames + BONUS_POTION_FRAMES + STATS["potion"], plafond_temps_frames)
 
@@ -14910,13 +15112,13 @@ async def main():
                             dist_min, cible = d_boss, [boss_x, boss_y]
                     _vm = _in_visee()
                     if _vm is not None:
-                        balles.append([joueur_x, joueur_y, _vm[0] * 13, _vm[1] * 13, _perfo()])
+                        balles.append([joueur_x, joueur_y, _vm[0] * 13 * STATS["vit_balle"], _vm[1] * 13 * STATS["vit_balle"], _perfo()])
                     elif cible:
                         bx, by = cible[0] - joueur_x, cible[1] - joueur_y
                         db = math.hypot(bx, by)
-                        balles.append([joueur_x, joueur_y, (bx / db) * 13, (by / db) * 13, _perfo()])
+                        balles.append([joueur_x, joueur_y, (bx / db) * 13 * STATS["vit_balle"], (by / db) * 13 * STATS["vit_balle"], _perfo()])
                     else:
-                        balles.append([joueur_x, joueur_y, angle_visée_x * 13, angle_visée_y * 13, _perfo()])
+                        balles.append([joueur_x, joueur_y, angle_visée_x * 13 * STATS["vit_balle"], angle_visée_y * 13 * STATS["vit_balle"], _perfo()])
                     if MP["actif"] and balles:
                         _mp_tir_local(balles[-1])
 
@@ -14972,8 +15174,9 @@ async def main():
 
                     for b in balles[:]:
                         if math.hypot(boss_x - b[0], boss_y - b[1]) < RAYON_CORPS_BOSS:
-                            boss_vie -= STATS["degats"]
-                            creer_etincelles(b[0], b[1], ORANGE_MEC, 7)
+                            _crit = bool(STATS["critique"]) and random.random() < STATS["critique"]
+                            boss_vie -= STATS["degats"] * (2.0 if _crit else 1.0)
+                            creer_etincelles(b[0], b[1], (255, 255, 120) if _crit else ORANGE_MEC, 14 if _crit else 7)
                             if b in balles:
                                 balles.remove(b)
                             if boss_vie <= 0:
