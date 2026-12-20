@@ -1613,11 +1613,11 @@ def _parc_peindre(cx, cy):
     return w["surf"].convert()
 
 
-def _parc_gerer(cam_x, cam_y, complet=False):
+def _parc_gerer(cam_x, cam_y, complet=False, marge=320):
     """Crée au plus une zone par image (la plus proche du joueur) et décharge les zones lointaines."""
     t0 = _time.perf_counter()
-    c0x, c1x = max(0, int((cam_x - 320) // PARC_CH)), min(PARC_NC - 1, int((cam_x + LARGEUR + 320) // PARC_CH))
-    c0y, c1y = max(0, int((cam_y - 320) // PARC_CH)), min(PARC_NC - 1, int((cam_y + HAUTEUR + 320) // PARC_CH))
+    c0x, c1x = max(0, int((cam_x - marge) // PARC_CH)), min(PARC_NC - 1, int((cam_x + LARGEUR + marge) // PARC_CH))
+    c0y, c1y = max(0, int((cam_y - marge) // PARC_CH)), min(PARC_NC - 1, int((cam_y + HAUTEUR + marge) // PARC_CH))
     manquantes = [(cx, cy) for cx in range(c0x, c1x + 1) for cy in range(c0y, c1y + 1) if (cx, cy) not in PARC["surf"]]
     if manquantes:
         px, py = PARC["x"] / PARC_CH, PARC["y"] / PARC_CH
@@ -1640,7 +1640,7 @@ def _parc_gerer(cam_x, cam_y, complet=False):
     for cle in [c for c in PARC["wip"] if c[0] < c0x - 1 or c[0] > c1x + 1 or c[1] < c0y - 1 or c[1] > c1y + 1]:
         del PARC["wip"][cle]
     pcx, pcy = int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH)
-    for cle in [c for c in PARC["donnees"] if abs(c[0] - pcx) > 3 or abs(c[1] - pcy) > 3]:
+    for cle in [c for c in PARC["donnees"] if abs(c[0] - pcx) > 4 or abs(c[1] - pcy) > 4]:
         PARC["donnees"].pop(cle, None)
 
 
@@ -1684,12 +1684,954 @@ def parc_demarrer(seed=None, spawn_fn=None):
 
 def parc_liberer():
     PARC.update(actif=False, donnees={}, surf={}, mini=None, vus=set(), wip={})
+    libre_reset()
     if SANTA["actif"]:                                      # mission Santa's Secret : on libère aussi son décor
         santa_liberer()
 
 
+# ==================== PARC LIBRE : une ville vivante (voitures, passants, PNJ, conduite, objets cachés) ====================
+# Le Parc n'est plus un simple terrain de test : c'est un mode libre où l'on se promène, on explore et on conduit.
+# Tout ce qui vit (voitures, passants, PNJ, objets cachés) n'existe qu'autour du joueur : cela apparaît à l'approche
+# et disparaît au loin, pour ne jamais surcharger le téléphone.
+# La ville est toujours la même (son numéro est mémorisé) : les objets cachés trouvés restent trouvés.
+LIBRE_FICHIER = "flex_parc_libre.json"
+LIBRE_PX_M = 16.0                                   # 16 px = 1 mètre (vitesse affichée, distances des indices)
+LIBRE_VMAX, LIBRE_VMAX_ARR = 7.6, -2.6              # vitesse max de la voiture du joueur (px par image) en avant / en arrière
+LIBRE_CAP_TRAFIC, LIBRE_CAP_GARES, LIBRE_CAP_PASSANTS = 12, 8, 20
+LIBRE_R_VOIT = 18                                   # rayon des 3 cercles de collision d'une voiture
+LIBRE = {"seed": 1, "trouves": set(), "voitures": [], "passants": [], "pnj": {}, "caches": {}, "zones": set(), "defs": {},
+         "voit": None, "msg": "", "msg_t": 0, "dial": None, "t": 0.0, "nid": 0, "cam_dx": 0.0, "cam_dy": 0.0,
+         "e_prev": False, "act_t": -1000, "fx": [], "t_spawn": 0.0}
+
+# (couleur de la carrosserie, couleur néon sous la voiture)
+_LIBRE_COUL = [((190, 40, 120), (0, 230, 255)), ((30, 110, 170), (255, 40, 200)), ((104, 110, 132), (0, 230, 255)),
+               ((200, 110, 40), (150, 90, 255)), ((36, 150, 112), (255, 175, 50)), ((120, 60, 190), (0, 230, 255))]
+# (veste, cheveux)
+_LIBRE_VETES = [((0, 170, 210), (30, 30, 50)), ((220, 60, 160), (240, 220, 120)), ((250, 170, 50), (60, 40, 30)),
+                ((120, 90, 230), (20, 20, 30)), ((60, 190, 120), (90, 60, 40)), ((210, 70, 80), (200, 200, 210)),
+                ((90, 110, 150), (40, 30, 20))]
+# PNJ : (nom, tenue, répliques). {INDICE} est remplacé par la direction du trésor caché le plus proche.
+_LIBRE_PNJ = [
+    ("Néo le hacker", 3, ["Psst... Les puces de données brillent dans le noir. Approche-toi des recoins et tu les verras.", "{INDICE}"]),
+    ("Mama Ramen", 1, ["Un ramen néon ? Désolée, la caisse est en panne. Comme tout ici !", "Il paraît qu'une lueur cyan traîne près des étangs et des rochers."]),
+    ("Zed le livreur", 2, ["Je livre depuis 3 h du mat'. Les routes sont vides la nuit, fonce si tu as une voiture !", "Approche-toi d'une voiture et appuie sur la portière pour l'ouvrir."]),
+    ("Vieux Kaito", 6, ["Avant, ici, c'était un vrai parc. Les arbres cachaient des secrets.", "Regarde derrière les bâtiments et au fond des bois. Les clés néon sont rares, elles se cachent bien."]),
+    ("Mira", 1, ["J'ai trouvé une puce brillante hier ! Puis je l'ai perdue en jouant...", "{INDICE}"]),
+    ("Agent Voss", 5, ["Circulez, il n'y a rien à voir. ...Roulez doucement quand même.", "Les clés néon ouvrent des choses importantes, paraît-il. Je n'ai rien dit."]),
+    ("Rusty le mécano", 2, ["Une voiture, ça se conduit en douceur : accélère, tourne, freine.", "Joystick vers le haut pour accélérer, vers le bas pour freiner puis reculer."]),
+    ("Lyra la cartographe", 4, ["Les routes sont tracées tous les 200 mètres environ. Les places piétonnes, elles, sont interdites aux voitures.", "{INDICE}"]),
+    ("B-4R, barman androïde", 0, ["Je sers des cocktails sans alcool. Les humains cherchent tous des puces, non ?", "Les passants s'écartent quand tu roules vite. Sois prudent."]),
+    ("Luna la chanteuse", 3, ["La ville chante en néon, ce soir.", "{INDICE}"]),
+]
+
+
+# ---------- sauvegarde : le numéro de la ville et les objets cachés déjà trouvés ----------
+def _libre_chemin():
+    return os.path.join(_DOSSIER_DONNEES or ".", LIBRE_FICHIER)
+
+
+def libre_charger():
+    """Lit la sauvegarde du parc libre. Retourne le numéro de la ville (toujours le même pour ce joueur)."""
+    seed, trouves = 0, []
+    try:
+        with open(_libre_chemin(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        seed = int(d.get("seed", 0))
+        trouves = [str(t) for t in d.get("trouves", [])]
+    except Exception:
+        pass
+    if seed <= 0:
+        seed = random.randint(1000, 999999)
+    LIBRE["seed"], LIBRE["trouves"] = seed, set(trouves)
+    libre_sauver()
+    return seed
+
+
+def libre_sauver():
+    try:
+        with open(_libre_chemin(), "w", encoding="utf-8") as f:
+            json.dump({"seed": LIBRE["seed"], "trouves": sorted(LIBRE["trouves"])}, f)
+    except Exception as e:
+        print("⚠️ Sauvegarde du parc libre impossible :", e)
+
+
+def libre_reset():
+    """Vide tout ce qui vit dans la ville (le numéro de la ville et les trouvailles sont conservés)."""
+    LIBRE.update(voitures=[], passants=[], pnj={}, caches={}, zones=set(), defs={}, voit=None, msg="", msg_t=0, dial=None,
+                 t=0.0, nid=0, cam_dx=0.0, cam_dy=0.0, e_prev=False, act_t=-1000, fx=[], t_spawn=0.0)
+
+
+def _libre_norm(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def _libre_message(txt, ms=2800):
+    LIBRE["msg"], LIBRE["msg_t"] = txt, pygame.time.get_ticks() + ms
+
+
+# ---------- dessin des voitures (vue du dessus, dessinées par le code puis tournées) ----------
+_LIBRE_BASE = {}
+_LIBRE_SPR = {}
+
+
+def _libre_base(i):
+    b = _LIBRE_BASE.get(i)
+    if b is not None:
+        return b
+    corps, neon = _LIBRE_COUL[i % len(_LIBRE_COUL)]
+    sombre = tuple(int(c * 0.55) for c in corps)
+    clair = tuple(min(255, int(c * 1.2) + 24) for c in corps)
+    vitre = (16, 34, 64)
+    s = pygame.Surface((96, 56), pygame.SRCALPHA)
+    pygame.draw.rect(s, (neon[0], neon[1], neon[2], 40), (2, 4, 92, 48), border_radius=16)        # lueur néon sous la voiture
+    pygame.draw.rect(s, (neon[0], neon[1], neon[2], 70), (5, 7, 86, 42), border_radius=14)
+    pygame.draw.rect(s, sombre, (9, 10, 78, 36), border_radius=11)                                 # carrosserie
+    pygame.draw.rect(s, corps, (10, 11, 76, 34), border_radius=10)
+    pygame.draw.rect(s, clair, (62, 13, 23, 30), border_radius=8)                                  # capot (l'avant est à droite)
+    pygame.draw.rect(s, sombre, (11, 14, 15, 28), border_radius=6)                                 # coffre
+    pygame.draw.rect(s, vitre, (27, 13, 36, 30), border_radius=8)                                  # habitacle
+    pygame.draw.rect(s, clair, (33, 17, 24, 22), border_radius=5)                                  # toit
+    pygame.draw.line(s, neon, (35, 28), (55, 28), 2)
+    pygame.draw.rect(s, (255, 244, 190), (84, 15, 4, 8), border_radius=2)                          # phares
+    pygame.draw.rect(s, (255, 244, 190), (84, 33, 4, 8), border_radius=2)
+    pygame.draw.rect(s, (255, 50, 70), (8, 15, 4, 8), border_radius=2)                             # feux arrière
+    pygame.draw.rect(s, (255, 50, 70), (8, 33, 4, 8), border_radius=2)
+    pygame.draw.rect(s, sombre, (58, 8, 6, 4), border_radius=2)                                    # rétroviseurs
+    pygame.draw.rect(s, sombre, (58, 44, 6, 4), border_radius=2)
+    _LIBRE_BASE[i] = s
+    return s
+
+
+def _libre_sprite(i, ang):
+    """Voiture tournée par pas de 6° (chaque version est fabriquée une seule fois)."""
+    b = int(round(math.degrees(ang) / 6.0)) % 60
+    cle = (i, b)
+    s = _LIBRE_SPR.get(cle)
+    if s is None:
+        if len(_LIBRE_SPR) > 420:
+            _LIBRE_SPR.clear()
+        s = pygame.transform.rotate(_libre_base(i), -b * 6.0)
+        try:
+            s = s.convert_alpha()
+        except Exception:
+            pass
+        _LIBRE_SPR[cle] = s
+    return s
+
+
+# ---------- géométrie ----------
+def _libre_cercles(c, ang=None):
+    a = c["ang"] if ang is None else ang
+    ca, sa = math.cos(a), math.sin(a)
+    return ((c["x"] - ca * 22, c["y"] - sa * 22), (c["x"], c["y"]), (c["x"] + ca * 22, c["y"] + sa * 22))
+
+
+def _libre_voiture_touche_decor(x, y, ang):
+    ca, sa = math.cos(ang), math.sin(ang)
+    for d in (-22, 0, 22):
+        if parc_bloque(x + ca * d, y + sa * d, 17):
+            return True
+    return False
+
+
+def _libre_bloque_pieton(x, y, r=14):
+    """Vrai si un piéton à (x, y) heurte une voiture."""
+    lim = (LIBRE_R_VOIT + r) ** 2
+    for c in LIBRE["voitures"]:
+        if abs(c["x"] - x) > 80 or abs(c["y"] - y) > 80:
+            continue
+        for qx, qy in _libre_cercles(c):
+            if (qx - x) ** 2 + (qy - y) ** 2 < lim:
+                return True
+    return False
+
+
+def _libre_dans_place(x, y, marge=0):
+    pl = _parc_place_proche(x, y)
+    return pl is not None and (x - pl[0]) ** 2 + (y - pl[1]) ** 2 < (PARC_R_PLACE + marge) ** 2
+
+
+def _libre_dmin():
+    """Distance à partir de laquelle on est hors de l'écran (là où les choses apparaissent)."""
+    return min(1700.0, math.hypot(LARGEUR, HAUTEUR) / 2 + 110)
+
+
+def _libre_places_proches(px, py, rmax):
+    out = []
+    for i in (1, 4, 7):
+        for j in (1, 4, 7):
+            cx_, cy_ = PARC_DEC + i * PARC_PAS, PARC_DEC + j * PARC_PAS
+            if abs(cx_ - px) < rmax and abs(cy_ - py) < rmax:
+                out.append((cx_, cy_))
+    return out
+
+
+def _libre_point_route(px, py, dmin, dmax):
+    """Un point sur une route, hors de l'écran mais près du joueur : (sens 'v'/'h', position de l'axe, x, y) ou None."""
+    vs = [PARC_DEC + k * PARC_PAS for k in range(PARC_NAXES) if abs(PARC_DEC + k * PARC_PAS - px) < dmax]
+    hs = [PARC_DEC + k * PARC_PAS for k in range(PARC_NAXES) if abs(PARC_DEC + k * PARC_PAS - py) < dmax]
+    options = [("v", a) for a in vs] + [("h", a) for a in hs]
+    if not options:
+        return None
+    for _ in range(8):
+        o, a = random.choice(options)
+        t = random.uniform(-dmax, dmax)
+        x, y = (a, py + t) if o == "v" else (px + t, a)
+        d = math.hypot(x - px, y - py)
+        if dmin <= d <= dmax and 100 < x < PARC_MONDE - 100 and 100 < y < PARC_MONDE - 100:
+            return o, a, x, y
+    return None
+
+
+# ---------- objets cachés (puces de données, clés néon) : toujours aux mêmes endroits pour une même ville ----------
+def _libre_cache_defs(cx, cy):
+    cle = (cx, cy)
+    d = LIBRE["defs"].get(cle)
+    if d is not None:
+        return d
+    rng = random.Random((LIBRE["seed"] * 2654435761) ^ (cx * 40503) ^ (cy * 9973) ^ 0x5bd1)
+    d = []
+    roll, roll_type = rng.random(), rng.random()
+    cands = [(cx * PARC_CH + rng.randint(70, PARC_CH - 70), cy * PARC_CH + rng.randint(70, PARC_CH - 70)) for _ in range(10)]
+    if roll < 0.15:
+        typ = "cle" if roll_type < 0.2 else "puce"
+        d.append({"type": typ, "cands": cands, "x": cands[0][0], "y": cands[0][1], "cle": "%s:%d:%d" % (typ[0], cx, cy)})
+    LIBRE["defs"][cle] = d
+    return d
+
+
+def _libre_indice(x, y):
+    """Phrase qui indique la direction et la distance du trésor caché non trouvé le plus proche."""
+    zx, zy = int(x // PARC_CH), int(y // PARC_CH)
+    best = None
+    for cx_ in range(max(0, zx - 6), min(PARC_NC - 1, zx + 6) + 1):
+        for cy_ in range(max(0, zy - 6), min(PARC_NC - 1, zy + 6) + 1):
+            for c in _libre_cache_defs(cx_, cy_):
+                if c["cle"] in LIBRE["trouves"]:
+                    continue
+                dd = math.hypot(c["x"] - x, c["y"] - y)
+                if best is None or dd < best[0]:
+                    best = (dd, c)
+    if best is None:
+        return "Plus rien de caché dans les environs... Il faut chercher plus loin."
+    dd, c = best
+    ang = math.atan2(c["y"] - y, c["x"] - x)
+    dirs = ["l'est", "le sud-est", "le sud", "le sud-ouest", "l'ouest", "le nord-ouest", "le nord", "le nord-est"]
+    k = int(round(ang / (math.pi / 4))) % 8
+    m = max(50, int(round(dd / LIBRE_PX_M / 50.0)) * 50)
+    return "Mon scanner capte %s vers %s, à environ %d m." % ("une puce" if c["type"] == "puce" else "une clé néon", dirs[k], m)
+
+
+def _libre_pnj_zone(cx, cy):
+    """PNJ de la zone (ou None) : toujours le même à la même place pour une même ville."""
+    rng = random.Random((LIBRE["seed"] * 1000003) ^ (cx * 7919) ^ (cy * 104729) ^ 0x2f1)
+    d = _parc_gen(cx, cy)
+    a1, rr = rng.uniform(0, 6.283), rng.uniform(130, 220)
+    qx, qy = rng.randint(80, PARC_CH - 80), rng.randint(80, PARC_CH - 80)
+    idx, roll, dirn = rng.randrange(len(_LIBRE_PNJ)), rng.random(), rng.uniform(0, 6.283)
+    if d["fontaine"] is not None:                                       # il y a toujours quelqu'un sur une place
+        x, y = d["fontaine"][0] + math.cos(a1) * rr, d["fontaine"][1] + math.sin(a1) * rr
+    elif roll < (0.24 if d["biome"] == 2 else 0.12):
+        x, y = cx * PARC_CH + qx, cy * PARC_CH + qy
+    else:
+        return None
+    if parc_bloque(x, y, 14):
+        return None
+    return {"x": float(x), "y": float(y), "idx": idx, "ang": dirn, "parle": False}
+
+
+def _libre_gerer_zones(pzx, pzy):
+    """Fabrique PNJ et objets cachés des zones proches (2 zones par image au plus) et oublie ceux des zones lointaines."""
+    rang = 3
+    vus = LIBRE["zones"]
+    manque = [(cx, cy) for cx in range(max(0, pzx - rang), min(PARC_NC - 1, pzx + rang) + 1)
+              for cy in range(max(0, pzy - rang), min(PARC_NC - 1, pzy + rang) + 1) if (cx, cy) not in vus]
+    manque.sort(key=lambda c: (c[0] - pzx) ** 2 + (c[1] - pzy) ** 2)
+    for cx, cy in manque[:2]:
+        vus.add((cx, cy))
+        p = _libre_pnj_zone(cx, cy)
+        if p is not None:
+            LIBRE["pnj"][(cx, cy)] = p
+        for ch in _libre_cache_defs(cx, cy):
+            if ch["cle"] in LIBRE["trouves"]:
+                continue
+            pos = None
+            for qx, qy in ch["cands"]:
+                if not parc_bloque(qx, qy, 22):
+                    pos = (qx, qy)
+                    break
+            if pos is not None:
+                LIBRE["caches"][(cx, cy)] = {"type": ch["type"], "x": pos[0], "y": pos[1], "cle": ch["cle"]}
+    for cle in [c for c in vus if abs(c[0] - pzx) > rang + 1 or abs(c[1] - pzy) > rang + 1]:
+        vus.discard(cle)
+        LIBRE["pnj"].pop(cle, None)
+        LIBRE["caches"].pop(cle, None)
+    if len(LIBRE["defs"]) > 900:
+        LIBRE["defs"].clear()
+
+
+def _libre_ramasser(px, py):
+    for cle, ch in list(LIBRE["caches"].items()):
+        if (ch["x"] - px) ** 2 + (ch["y"] - py) ** 2 < 40 * 40:
+            LIBRE["trouves"].add(ch["cle"])
+            del LIBRE["caches"][cle]
+            libre_sauver()
+            LIBRE["fx"].append([ch["x"], ch["y"], pygame.time.get_ticks(), ch["type"]])
+            nb = sum(1 for k in LIBRE["trouves"] if k[0] == ch["cle"][0])
+            if ch["type"] == "puce":
+                _libre_message("PUCE DE DONNÉES TROUVÉE !  (%d)" % nb, 3200)
+            else:
+                _libre_message("CLÉ NÉON TROUVÉE !  (%d)" % nb, 3200)
+
+
+# ---------- voitures ----------
+def _libre_nouvelle_voiture(x, y, ang, mode, coul=None, vmax=None):
+    LIBRE["nid"] += 1
+    return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "v": 0.0,
+            "coul": random.randrange(len(_LIBRE_COUL)) if coul is None else coul, "mode": mode,
+            "axe": None, "pos_axe": 0.0, "vmax": vmax or random.uniform(2.4, 3.8), "attente": 0.0, "demi": None}
+
+
+def _libre_libre_pour_voiture(x, y, ang, ecart):
+    if _libre_dans_place(x, y, 50) or _libre_voiture_touche_decor(x, y, ang):
+        return False
+    for c in LIBRE["voitures"]:
+        if abs(c["x"] - x) < ecart and abs(c["y"] - y) < ecart:
+            return False
+    return True
+
+
+def _libre_spawn_trafic(px, py, dm):
+    p = _libre_point_route(px, py, dm, dm + 450)
+    if p is None:
+        return
+    o, a, x, y = p
+    s = random.choice((-1, 1))
+    ang = (math.pi / 2 if s > 0 else -math.pi / 2) if o == "v" else (0.0 if s > 0 else math.pi)
+    hx, hy = math.cos(ang), math.sin(ang)
+    x, y = (a - 30 * hy, y) if o == "v" else (x, a + 30 * hx)          # voie de droite
+    if not _libre_libre_pour_voiture(x, y, ang, 150):
+        return
+    c = _libre_nouvelle_voiture(x, y, ang, "trafic")
+    c["axe"], c["pos_axe"], c["v"] = o, a, c["vmax"] * 0.9
+    LIBRE["voitures"].append(c)
+
+
+def _libre_spawn_gare(px, py, dm):
+    p = _libre_point_route(px, py, dm, dm + 400)
+    if p is None:
+        return
+    o, a, x, y = p
+    cote = random.choice((-1, 1))
+    if o == "v":
+        x, ang = a + cote * 90, random.choice((math.pi / 2, -math.pi / 2))
+    else:
+        y, ang = a + cote * 90, random.choice((0.0, math.pi))
+    if _libre_libre_pour_voiture(x, y, ang, 110):
+        LIBRE["voitures"].append(_libre_nouvelle_voiture(x, y, ang, "gare"))
+
+
+def _libre_depart():
+    """Deux voitures garées près du départ, pour que le joueur découvre tout de suite la conduite."""
+    px, py = PARC["x"], PARC["y"]
+    for dx_, dy_, ang, coul in ((90, -70, math.pi / 2, 0), (-90, 50, -math.pi / 2, 1)):
+        x, y = px + dx_, py + dy_
+        if not _libre_voiture_touche_decor(x, y, ang):
+            LIBRE["voitures"].append(_libre_nouvelle_voiture(x, y, ang, "gare", coul=coul))
+    _libre_message("BIENVENUE ! APPROCHE-TOI D'UNE VOITURE ET OUVRE LA PORTIÈRE", 6000)
+
+
+def _libre_demi_tour(c):
+    a0 = c["ang"]
+    if c["axe"] == "v":
+        x1, y1 = 2 * c["pos_axe"] - c["x"], c["y"]
+    else:
+        x1, y1 = c["x"], 2 * c["pos_axe"] - c["y"]
+    c["demi"] = {"t": 0.0, "a0": a0, "a1": _libre_norm(a0 + math.pi), "x0": c["x"], "y0": c["y"], "x1": x1, "y1": y1}
+
+
+def _libre_maj_voitures(f, px, py):
+    cars = LIBRE["voitures"]
+    obst = [(c["x"], c["y"], 34, c["id"]) for c in cars]
+    obst += [(p["x"], p["y"], 24, 0) for p in LIBRE["passants"]]
+    if LIBRE["voit"] is None:
+        obst.append((px, py, 26, 0))
+    for c in cars:
+        if c["mode"] == "gare":
+            if abs(c["v"]) > 0.05:                                       # une voiture laissée roule encore un peu
+                c["v"] *= 0.9
+                nx, ny = c["x"] + math.cos(c["ang"]) * c["v"] * f, c["y"] + math.sin(c["ang"]) * c["v"] * f
+                if not _libre_voiture_touche_decor(nx, ny, c["ang"]):
+                    c["x"], c["y"] = nx, ny
+                else:
+                    c["v"] = 0.0
+            continue
+        if c["mode"] != "trafic":
+            continue
+        if c["demi"] is not None:                                        # demi-tour en cours
+            d = c["demi"]
+            d["t"] += f
+            k = min(1.0, d["t"] / 42.0)
+            e = k * k * (3 - 2 * k)
+            c["ang"] = d["a0"] + math.pi * e
+            c["x"] = d["x0"] + (d["x1"] - d["x0"]) * e
+            c["y"] = d["y0"] + (d["y1"] - d["y0"]) * e
+            c["v"] = 0.0
+            if k >= 1.0:
+                c["ang"], c["demi"], c["attente"] = d["a1"], None, 0.0
+            continue
+        hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+        dev = 9999.0
+        for ox, oy, w, oid in obst:
+            if oid == c["id"]:
+                continue
+            rx, ry = ox - c["x"], oy - c["y"]
+            along = rx * hx + ry * hy
+            if along < 8 or along > 170:
+                continue
+            if abs(-rx * hy + ry * hx) < w and along < dev:
+                dev = along
+        vc = c["vmax"]
+        if dev < 100:
+            vc = 0.0
+        elif dev < 170:
+            vc = c["vmax"] * (dev - 100) / 70.0
+        if c["v"] < vc:
+            c["v"] = min(vc, c["v"] + 0.05 * f)
+        else:
+            c["v"] = max(vc, c["v"] - 0.20 * f)
+        if c["v"] < 0.15 and dev < 100:
+            c["attente"] += f
+        else:
+            c["attente"] = max(0.0, c["attente"] - f)
+        ax, ay = c["x"] + hx * 80, c["y"] + hy * 80
+        if c["attente"] > 240 or parc_bloque(ax, ay, 17) or _libre_dans_place(ax, ay, 16):
+            _libre_demi_tour(c)                                          # route barrée, place piétonne ou bouchon : on fait demi-tour
+            continue
+        c["x"] += hx * c["v"] * f
+        c["y"] += hy * c["v"] * f
+        if c["axe"] == "v":
+            c["x"] += (c["pos_axe"] - 30 * hy - c["x"]) * 0.15
+        else:
+            c["y"] += (c["pos_axe"] + 30 * hx - c["y"]) * 0.15
+
+
+def _libre_conduire(c, f, gaz, volant):
+    """Voiture du joueur : gaz > 0 accélère, gaz < 0 freine puis recule ; volant -1 (gauche) à 1 (droite)."""
+    v = c["v"]
+    if gaz > 0.1:
+        v += 0.11 * gaz * f * (1.0 - max(0.0, v) / (LIBRE_VMAX + 0.8))
+    elif gaz < -0.1:
+        if v > 0.25:
+            v -= 0.34 * f
+        else:
+            v -= 0.07 * (-gaz) * f
+    else:
+        v *= max(0.0, 1.0 - 0.014 * f)
+    v = max(LIBRE_VMAX_ARR, min(LIBRE_VMAX, v))
+    deja = _libre_voiture_touche_decor(c["x"], c["y"], c["ang"])         # déjà coincée : on laisse sortir
+    if abs(v) > 0.05 and abs(volant) > 0.05:
+        k = min(1.0, abs(v) / 2.2) * (1.0 - 0.45 * abs(v) / LIBRE_VMAX)
+        na = c["ang"] + volant * 0.052 * f * k * (1 if v > 0 else -1)
+        if deja or not _libre_voiture_touche_decor(c["x"], c["y"], na):
+            c["ang"] = na
+    dx, dy = math.cos(c["ang"]) * v * f, math.sin(c["ang"]) * v * f
+    if deja or not _libre_voiture_touche_decor(c["x"] + dx, c["y"] + dy, c["ang"]):
+        c["x"] += dx
+        c["y"] += dy
+    elif not _libre_voiture_touche_decor(c["x"] + dx, c["y"], c["ang"]):
+        c["x"] += dx
+        v *= 0.8
+    elif not _libre_voiture_touche_decor(c["x"], c["y"] + dy, c["ang"]):
+        c["y"] += dy
+        v *= 0.8
+    else:
+        v = -v * 0.25                                                    # choc : petit rebond
+    for o in LIBRE["voitures"]:                                          # choc avec une autre voiture
+        if o is c or abs(o["x"] - c["x"]) > 100 or abs(o["y"] - c["y"]) > 100:
+            continue
+        touche = False
+        for ax, ay in _libre_cercles(c):
+            for bx, by in _libre_cercles(o):
+                ddx, ddy = ax - bx, ay - by
+                lim = 2 * LIBRE_R_VOIT
+                if ddx * ddx + ddy * ddy < lim * lim:
+                    d = math.sqrt(ddx * ddx + ddy * ddy) or 0.01
+                    nx_, ny_ = c["x"] + ddx / d * (lim - d) * 0.6, c["y"] + ddy / d * (lim - d) * 0.6
+                    if not _libre_voiture_touche_decor(nx_, ny_, c["ang"]):
+                        c["x"], c["y"] = nx_, ny_
+                    touche = True
+        if touche:
+            v *= 0.82
+    c["v"] = v
+
+
+def _libre_cible(px, py):
+    """Ce qu'on peut faire d'ici : (distance, 'voiture' ou 'pnj', objet) pour l'élément le plus proche, ou None."""
+    best = None
+    for c in LIBRE["voitures"]:
+        if c["mode"] == "joueur" or abs(c["v"]) > 4.2:
+            continue
+        d = min(math.hypot(qx - px, qy - py) for qx, qy in _libre_cercles(c))
+        if d < 74 and (best is None or d < best[0]):
+            best = (d, "voiture", c)
+    for k, p in LIBRE["pnj"].items():
+        d = math.hypot(p["x"] - px, p["y"] - py)
+        if d < 72 and (best is None or d < best[0]):
+            best = (d, "pnj", k)
+    return best
+
+
+def _libre_entrer(c):
+    if c["mode"] == "trafic":                                            # le conducteur descend et s'éloigne
+        ca, sa = math.cos(c["ang"]), math.sin(c["ang"])
+        for cote in (1, -1):
+            x, y = c["x"] - sa * cote * 46, c["y"] + ca * cote * 46
+            if not parc_bloque(x, y, 10):
+                p = _libre_nouveau_passant(x, y, math.atan2(ca * cote, -sa * cote), "libre")
+                p["fuite"] = 70.0
+                LIBRE["passants"].append(p)
+                break
+    c["mode"], c["demi"], c["axe"] = "joueur", None, None
+    LIBRE["voit"] = c
+    LIBRE["dial"] = None
+    _libre_message("EN VOITURE !  JOYSTICK : HAUT = ACCÉLÉRER, BAS = FREINER", 4200)
+
+
+def _libre_sortir():
+    c = LIBRE["voit"]
+    if c is None:
+        return
+    if abs(c["v"]) > 2.4:
+        _libre_message("RALENTIS POUR DESCENDRE")
+        return
+    ca, sa = math.cos(c["ang"]), math.sin(c["ang"])
+    for dist, cote in ((52, 1), (52, -1), (60, 1), (60, -1)):
+        x, y = c["x"] - sa * cote * dist, c["y"] + ca * cote * dist
+        if not parc_bloque(x, y, 14) and not _libre_bloque_pieton(x, y, 14):
+            PARC["x"], PARC["y"] = x, y
+            PARC["face"] = 1 if -sa * cote >= 0 else 0
+            c["mode"] = "gare"
+            LIBRE["voit"] = None
+            return
+    x, y = c["x"] - ca * 68, c["y"] - sa * 68
+    if not parc_bloque(x, y, 14) and not _libre_bloque_pieton(x, y, 14):
+        PARC["x"], PARC["y"] = x, y
+        c["mode"] = "gare"
+        LIBRE["voit"] = None
+        return
+    _libre_message("PAS DE PLACE POUR DESCENDRE")
+
+
+# ---------- passants ----------
+def _libre_nouveau_passant(x, y, ang, kind, axe=None, pos_axe=0.0, off=0.0, cx=0.0, cy=0.0):
+    LIBRE["nid"] += 1
+    return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "kind": kind, "axe": axe, "pos_axe": pos_axe, "off": off,
+            "cx": cx, "cy": cy, "v": random.uniform(0.8, 1.25), "pause": 0.0, "fuite": 0.0,
+            "coul": random.randrange(len(_LIBRE_VETES)), "phase": random.uniform(0, 6.28)}
+
+
+def _libre_spawn_passant(px, py, dm):
+    if random.random() < 0.3:                                            # certains se promènent autour des fontaines
+        pls = _libre_places_proches(px, py, dm + 450 + 330)
+        if pls:
+            cx_, cy_ = random.choice(pls)
+            a, r = random.uniform(0, 6.283), random.uniform(140, 290)
+            x, y = cx_ + math.cos(a) * r, cy_ + math.sin(a) * r
+            if dm <= math.hypot(x - px, y - py) <= dm + 450 and not parc_bloque(x, y, 10):
+                LIBRE["passants"].append(_libre_nouveau_passant(x, y, random.uniform(0, 6.283), "badaud", cx=cx_, cy=cy_))
+                return
+    p = _libre_point_route(px, py, dm, dm + 450)
+    if p is None:
+        return
+    o, a, x, y = p
+    off = random.choice((-1, 1)) * random.uniform(66, 98)
+    s = random.choice((-1, 1))
+    if o == "v":
+        x, ang = a + off, (math.pi / 2 if s > 0 else -math.pi / 2)
+    else:
+        y, ang = a + off, (0.0 if s > 0 else math.pi)
+    if not parc_bloque(x, y, 10):
+        LIBRE["passants"].append(_libre_nouveau_passant(x, y, ang, "trottoir", axe=o, pos_axe=a, off=off))
+
+
+def _libre_maj_passant(p, f, cars):
+    if p["fuite"] <= 0:                                                  # une voiture rapide arrive : on s'écarte
+        for c in cars:
+            if abs(c["v"]) < 2.0:
+                continue
+            dx, dy = p["x"] - c["x"], p["y"] - c["y"]
+            if dx * dx + dy * dy < 120 * 120:
+                p["ang"], p["fuite"], p["pause"] = math.atan2(dy, dx) + random.uniform(-0.6, 0.6), 45.0, 0.0
+                break
+    vit = 0.0
+    if p["fuite"] > 0:
+        p["fuite"] -= f
+        vit = 2.7
+        if p["fuite"] <= 0 and p["kind"] == "trottoir":
+            if p["axe"] == "v":
+                p["ang"] = math.pi / 2 if math.sin(p["ang"]) >= 0 else -math.pi / 2
+            else:
+                p["ang"] = 0.0 if math.cos(p["ang"]) >= 0 else math.pi
+    elif p["pause"] > 0:
+        p["pause"] -= f
+    else:
+        vit = p["v"]
+        if random.random() < 0.0025 * f:
+            p["pause"] = random.uniform(80, 240)
+        if p["kind"] == "badaud":
+            p["ang"] += random.uniform(-0.06, 0.06) * f
+            ddx, ddy = p["x"] - p["cx"], p["y"] - p["cy"]
+            d = math.hypot(ddx, ddy)
+            if d > 310:
+                p["ang"] = math.atan2(-ddy, -ddx) + random.uniform(-0.5, 0.5)
+            elif d < 125:
+                p["ang"] = math.atan2(ddy, ddx) + random.uniform(-0.5, 0.5)
+        elif p["kind"] == "libre":
+            p["ang"] += random.uniform(-0.05, 0.05) * f
+        elif p["axe"] == "v":
+            p["x"] += (p["pos_axe"] + p["off"] - p["x"]) * 0.02 * f
+        else:
+            p["y"] += (p["pos_axe"] + p["off"] - p["y"]) * 0.02 * f
+    if vit > 0:
+        nx, ny = p["x"] + math.cos(p["ang"]) * vit * f, p["y"] + math.sin(p["ang"]) * vit * f
+        if not parc_bloque(nx, ny, 9):
+            p["x"], p["y"] = nx, ny
+        elif not parc_bloque(nx, p["y"], 9):
+            p["x"] = nx
+        elif not parc_bloque(p["x"], ny, 9):
+            p["y"] = ny
+        else:
+            p["ang"] += math.pi + random.uniform(-0.5, 0.5)
+        p["phase"] += 0.22 * vit * f
+
+
+def _libre_maj_monde(f, px, py):
+    """Apparitions et disparitions autour du joueur, puis mouvement des voitures et des passants."""
+    dm = _libre_dmin()
+    LIBRE["t_spawn"] -= f
+    cars = LIBRE["voitures"]
+    if LIBRE["t_spawn"] <= 0:
+        LIBRE["t_spawn"] = 14.0
+        if sum(1 for c in cars if c["mode"] == "trafic") < LIBRE_CAP_TRAFIC:
+            _libre_spawn_trafic(px, py, dm)
+        if random.random() < 0.5 and sum(1 for c in cars if c["mode"] == "gare") < LIBRE_CAP_GARES:
+            _libre_spawn_gare(px, py, dm)
+        if len(LIBRE["passants"]) < LIBRE_CAP_PASSANTS:
+            _libre_spawn_passant(px, py, dm)
+    for c in list(cars):                                                 # ce qui est loin disparaît
+        if c["mode"] == "joueur":
+            continue
+        lim = min(2300.0, dm + (900 if c["mode"] == "trafic" else 1300))
+        if math.hypot(c["x"] - px, c["y"] - py) > lim:
+            cars.remove(c)
+    for p in list(LIBRE["passants"]):
+        if math.hypot(p["x"] - px, p["y"] - py) > min(2300.0, dm + 700):
+            LIBRE["passants"].remove(p)
+    _libre_maj_voitures(f, px, py)
+    for p in LIBRE["passants"]:
+        _libre_maj_passant(p, f, cars)
+
+
+# ---------- dessin ----------
+def _libre_dessiner_pieton(sx, sy, ang, coul, phase, marche, pnj=False):
+    veste, cheveux = _LIBRE_VETES[coul % len(_LIBRE_VETES)]
+    hx, hy = math.cos(ang), math.sin(ang)
+    qx, qy = -hy, hx
+    k = 1.25 if pnj else 1.0
+    pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 10, sy + 2, 20, 9))
+    sw = math.sin(phase) * 4 if marche else 0.0
+    for sg in (1, -1):
+        pygame.draw.circle(ecran, (24, 26, 40), (int(sx + hx * sw * sg + qx * 3 * sg), int(sy + hy * sw * sg + qy * 3 * sg)), 3)
+    a = (int(sx - qx * 7 * k), int(sy - qy * 7 * k))
+    b = (int(sx + qx * 7 * k), int(sy + qy * 7 * k))
+    pygame.draw.line(ecran, veste, a, b, int(8 * k))
+    pygame.draw.circle(ecran, veste, a, int(4 * k))
+    pygame.draw.circle(ecran, veste, b, int(4 * k))
+    pygame.draw.circle(ecran, cheveux, (int(sx), int(sy)), int(5 * k) + 1)
+    pygame.draw.circle(ecran, (232, 190, 160), (int(sx + hx * 2), int(sy + hy * 2)), 3)
+
+
+def _libre_wrap(texte, police, largeur):
+    mots, lignes, cur = tr(texte).split(" "), [], ""
+    for m in mots:
+        t = (cur + " " + m).strip()
+        if police.size(t)[0] <= largeur:
+            cur = t
+        else:
+            if cur:
+                lignes.append(cur)
+            cur = m
+    if cur:
+        lignes.append(cur)
+    return lignes
+
+
+def _ico_portiere(cx, cy, col, sortir=False):
+    """Icône d'une portière de voiture (vue de côté) : contour, vitre, poignée."""
+    P = pygame.draw
+    P.polygon(ecran, col, [(cx + x, cy + y) for x, y in ((-15, 17), (-15, -3), (-8, -15), (10, -15), (16, -7), (16, 17))], 3)
+    P.polygon(ecran, col, [(cx + x, cy + y) for x, y in ((-9, -4), (-5, -11), (8, -11), (11, -4))], 2)
+    P.line(ecran, col, (cx + 2, cy + 4), (cx + 10, cy + 4), 4)
+    if sortir:                                                           # flèche : on sort
+        P.line(ecran, col, (cx - 24, cy + 25), (cx - 6, cy + 25), 3)
+        P.polygon(ecran, col, [(cx - 6, cy + 20), (cx + 2, cy + 25), (cx - 6, cy + 30)])
+
+
+def _ico_parler(cx, cy, col):
+    P = pygame.draw
+    P.ellipse(ecran, col, (cx - 17, cy - 15, 34, 24), 3)
+    P.polygon(ecran, col, [(cx - 8, cy + 8), (cx - 13, cy + 19), (cx + 2, cy + 9)])
+    for k in (-8, 0, 8):
+        P.circle(ecran, col, (cx + k, cy - 3), 2)
+
+
+def _libre_bouton_action(cx, cy, r, couleur, dessin, label):
+    dessiner_halo(cx, cy, r + 24, couleur, 0.55, 2)
+    pygame.draw.circle(ecran, (10, 10, 20), (cx, cy), r)
+    pygame.draw.circle(ecran, couleur, (cx, cy), r, 3)
+    dessin(cx, cy - 4, couleur)
+    t = rendu_texte(police_petite, label, True, couleur)
+    ecran.blit(t, (cx - t.get_width() // 2, cy + r + 8))
+
+
+def jouer_libre():
+    """Parc libre : on se promène, on explore, on parle aux PNJ, on ouvre une voiture et on conduit."""
+    f = min(2.5, max(0.4, clock.get_time() / 16.667))
+    t_ms = pygame.time.get_ticks()
+    LIBRE["t"] += f
+    cles = pygame.key.get_pressed()
+    if (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or cles[pygame.K_ESCAPE]:
+        parc_liberer()
+        lancer_transition(("etat", ETAT_MENU))
+        return
+    BX, BY, BR = LARGEUR - 130, HAUTEUR - 150, 56
+    voit = LIBRE["voit"]
+    cible = _libre_cible(PARC["x"], PARC["y"]) if voit is None else None
+    # ----- action : ouvrir / descendre / parler
+    agir = bool(clic_detecte and math.hypot(clic_x - BX, clic_y - BY) <= BR + 16)
+    if cles[pygame.K_e] and not LIBRE["e_prev"]:
+        agir = True
+    LIBRE["e_prev"] = bool(cles[pygame.K_e])
+    ed = IN.get("edges")
+    if ed and ed[0] and _in_contexte() == "jeu":
+        agir = True
+    if agir and t_ms - LIBRE["act_t"] < 400:
+        agir = False
+    if agir:
+        LIBRE["act_t"] = t_ms
+        if voit is not None:
+            _libre_sortir()
+        elif cible is not None:
+            if cible[1] == "voiture":
+                _libre_entrer(cible[2])
+            else:
+                _libre_parler(cible[2])
+        voit = LIBRE["voit"]
+    # ----- déplacement
+    if voit is not None:
+        gx = gy = 0.0
+        if joystick_actif:
+            vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
+            dist = math.hypot(vx, vy)
+            if dist > CTRL["dz"]:
+                k = min(1.0, dist / JOY_RAYON_SOCLE)
+                gx, gy = vx / dist * k, vy / dist * k
+        im = _in_deplacement()
+        if im is not None:
+            gx, gy = im
+        _libre_conduire(voit, f, -gy, gx)
+        PARC["x"], PARC["y"] = voit["x"], voit["y"]
+        tx, ty = math.cos(voit["ang"]) * voit["v"] * 18, math.sin(voit["ang"]) * voit["v"] * 18
+    else:
+        dx = dy = 0.0
+        vit = joueur_vitesse * _facteur_vitesse() * f
+        if joystick_actif:
+            vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
+            dist = math.hypot(vx, vy)
+            if dist > CTRL["dz"]:
+                dx, dy = vx / dist * vit, vy / dist * vit
+                if vx < -15:
+                    PARC["face"] = 0
+                elif vx > 15:
+                    PARC["face"] = 1
+        im = _in_deplacement()
+        if im is not None:
+            dx, dy = im[0] * vit, im[1] * vit
+            if im[0] < -0.2:
+                PARC["face"] = 0
+            elif im[0] > 0.2:
+                PARC["face"] = 1
+        if dx != 0 and not parc_bloque(PARC["x"] + dx, PARC["y"]) and not _libre_bloque_pieton(PARC["x"] + dx, PARC["y"]):
+            PARC["x"] += dx
+        if dy != 0 and not parc_bloque(PARC["x"], PARC["y"] + dy) and not _libre_bloque_pieton(PARC["x"], PARC["y"] + dy):
+            PARC["y"] += dy
+        tx = ty = 0.0
+    LIBRE["cam_dx"] += (tx - LIBRE["cam_dx"]) * min(1.0, 0.07 * f)
+    LIBRE["cam_dy"] += (ty - LIBRE["cam_dy"]) * min(1.0, 0.07 * f)
+    cam_x = int(min(max(PARC["x"] + LIBRE["cam_dx"] - LARGEUR // 2, 0), PARC_MONDE - LARGEUR))
+    cam_y = int(min(max(PARC["y"] + LIBRE["cam_dy"] - HAUTEUR // 2, 0), PARC_MONDE - HAUTEUR))
+    _parc_gerer(cam_x, cam_y, False, 400 if voit is not None else 320)
+    _parc_decouvrir(PARC["x"], PARC["y"])
+    _libre_gerer_zones(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))
+    _libre_maj_monde(f, PARC["x"], PARC["y"])
+    _libre_ramasser(PARC["x"], PARC["y"])
+    # ----- terrain
+    for cx in range(max(0, cam_x // PARC_CH), min(PARC_NC - 1, (cam_x + LARGEUR) // PARC_CH) + 1):
+        for cy in range(max(0, cam_y // PARC_CH), min(PARC_NC - 1, (cam_y + HAUTEUR) // PARC_CH) + 1):
+            surf = PARC["surf"].get((cx, cy))
+            px, py = cx * PARC_CH - cam_x, cy * PARC_CH - cam_y
+            if surf is not None:
+                ecran.blit(surf, (px, py))
+            else:
+                ecran.fill(_PC_HERBE, (px, py, PARC_CH, PARC_CH))
+    # ----- objets cachés : ils scintillent quand on s'approche
+    for ch in LIBRE["caches"].values():
+        sx, sy = int(ch["x"] - cam_x), int(ch["y"] - cam_y)
+        if sx < -80 or sx > LARGEUR + 80 or sy < -80 or sy > HAUTEUR + 80:
+            continue
+        d = math.hypot(ch["x"] - PARC["x"], ch["y"] - PARC["y"])
+        if d > 320:
+            continue
+        coul = (0, 235, 255) if ch["type"] == "puce" else (255, 200, 60)
+        lv = 1 + min(2, int((1.0 - d / 320.0) * 3))
+        _px_halo(ecran, sx, sy, tuple(int(c * lv / 3) for c in coul), 30 + 14 * (lv - 1))
+        if d < 200:
+            r = 7 + int(2 * math.sin(t_ms / 180.0))
+            rot = t_ms / 400.0
+            pts = [(sx + math.cos(rot + k * math.pi / 2) * r, sy + math.sin(rot + k * math.pi / 2) * r) for k in range(4)]
+            pygame.draw.polygon(ecran, coul, pts)
+            pygame.draw.polygon(ecran, BLANC_NEON, pts, 2)
+    # ----- voitures
+    visibles = []
+    for c in LIBRE["voitures"]:
+        sx, sy = int(c["x"] - cam_x), int(c["y"] - cam_y)
+        if sx < -100 or sx > LARGEUR + 100 or sy < -100 or sy > HAUTEUR + 100:
+            continue
+        s = _libre_sprite(c["coul"], c["ang"])
+        ecran.blit(s, (sx - s.get_width() // 2, sy - s.get_height() // 2))
+        visibles.append((c, sx, sy))
+    # ----- passants et PNJ
+    for p in LIBRE["passants"]:
+        sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
+        if -30 < sx < LARGEUR + 30 and -30 < sy < HAUTEUR + 30:
+            _libre_dessiner_pieton(sx, sy, p["ang"], p["coul"], p["phase"], p["pause"] <= 0)
+    for k, p in LIBRE["pnj"].items():
+        sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
+        if not (-60 < sx < LARGEUR + 60 and -80 < sy < HAUTEUR + 60):
+            continue
+        d = math.hypot(p["x"] - PARC["x"], p["y"] - PARC["y"])
+        if d < 220:                                                      # le PNJ se tourne vers le joueur
+            p["ang"] = math.atan2(PARC["y"] - p["y"], PARC["x"] - p["x"])
+        nom, vest, _l = _LIBRE_PNJ[p["idx"]]
+        _libre_dessiner_pieton(sx, sy, p["ang"], vest, 0.0, False, True)
+        bob = int(3 * math.sin(t_ms / 260.0 + k[0]))
+        col = (120, 120, 140) if p["parle"] else JAUNE_CYBER
+        pygame.draw.polygon(ecran, col, [(sx, sy - 30 + bob), (sx + 6, sy - 24 + bob), (sx, sy - 18 + bob), (sx - 6, sy - 24 + bob)])
+        if d < 150:
+            tn = rendu_texte(police_petite, nom, True, BLANC_NEON)
+            ecran.blit(tn, (sx - tn.get_width() // 2, sy - 52))
+    # ----- le joueur à pied
+    jsx, jsy = int(PARC["x"] - cam_x), int(PARC["y"] - cam_y)
+    if voit is None:
+        pygame.draw.ellipse(ecran, (2, 4, 12), (jsx - 18, jsy + 8, 36, 14))
+        if MODE_GRAPHIQUE == "REALISTE":
+            img = img_joueur_droite if PARC["face"] else img_joueur_gauche
+            ecran.blit(img, (jsx - img.get_width() // 2, jsy - img.get_height() // 2))
+        else:
+            pygame.draw.rect(ecran, VERT_FLUO, (jsx - 16, jsy - 16, 32, 32))
+    # ----- phares et feux arrière
+    for c, sx, sy in visibles:
+        hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+        _px_halo(ecran, sx + hx * 70, sy + hy * 70, (150, 138, 100), 54)
+        _px_halo(ecran, sx - hx * 44, sy - hy * 44, (110, 10, 24), 26)
+    # ----- éclat quand on trouve un objet caché
+    for e in list(LIBRE["fx"]):
+        k = (t_ms - e[2]) / 800.0
+        if k >= 1.0:
+            LIBRE["fx"].remove(e)
+            continue
+        coul = (0, 235, 255) if e[3] == "puce" else (255, 200, 60)
+        pygame.draw.circle(ecran, tuple(int(c * (1 - k)) for c in coul), (int(e[0] - cam_x), int(e[1] - cam_y)), int(14 + 90 * k), 3)
+    # ----- bulle de dialogue
+    d = LIBRE["dial"]
+    if d is not None:
+        p = LIBRE["pnj"].get(d["k"])
+        if p is None or t_ms - d["t"] > 9000 or math.hypot(p["x"] - PARC["x"], p["y"] - PARC["y"]) > 170:
+            LIBRE["dial"] = None
+        else:
+            nom, _v, _l = _LIBRE_PNJ[p["idx"]]
+            lignes = _libre_wrap(d["txt"], police_petite, 340)
+            w = max([police_petite.size(l)[0] for l in lignes] + [police_petite.size(tr(nom))[0]]) + 28
+            h = 34 + 24 * len(lignes) + 8
+            bx = int(min(max(p["x"] - cam_x - w // 2, 10), LARGEUR - w - 10))
+            by = int(max(10, p["y"] - cam_y - 64 - h))
+            pygame.draw.rect(ecran, (8, 10, 22), (bx, by, w, h), border_radius=12)
+            pygame.draw.rect(ecran, CYAN_NEON, (bx, by, w, h), 2, border_radius=12)
+            ecran.blit(rendu_texte(police_petite, nom, True, JAUNE_CYBER), (bx + 14, by + 8))
+            for i, l in enumerate(lignes):
+                ecran.blit(rendu_texte(police_petite, l, True, BLANC_NEON), (bx + 14, by + 34 + 24 * i))
+    # ----- mini-carte, compteurs
+    mx0 = 24 if rect_bouton_pause.centerx > LARGEUR // 2 else LARGEUR - _PC_MINI - 24
+    if PARC["mini"] is not None:
+        ecran.blit(PARC["mini"], (mx0, 24))
+        k = _PC_MINI / PARC_MONDE
+        pygame.draw.circle(ecran, ROUGE_ALERTE, (mx0 + int(PARC["x"] * k), 24 + int(PARC["y"] * k)), 4)
+    n_p = sum(1 for k in LIBRE["trouves"] if k[0] == "p")
+    n_c = sum(1 for k in LIBRE["trouves"] if k[0] == "c")
+    th = rendu_texte(police_petite, "PUCES : %d    CLÉS NÉON : %d" % (n_p, n_c), True, CYAN_NEON)
+    ecran.blit(th, (mx0, 24 + _PC_MINI + 8))
+    # ----- commandes : joystick, pause, bouton d'action
+    ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
+    pygame.draw.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
+    pygame.draw.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
+    pygame.draw.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
+    bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
+    if voit is not None:
+        _libre_bouton_action(BX, BY, BR, ORANGE_MEC, lambda x, y, c: _ico_portiere(x, y, c, True), "SORTIR")
+        kmh = int(abs(voit["v"]) * 60 / LIBRE_PX_M * 3.6)
+        tv = rendu_texte(police_bouton, "%d KM/H" % kmh, True, CYAN_NEON if voit["v"] >= 0 else ORANGE_MEC)
+        ecran.blit(tv, (LARGEUR // 2 - tv.get_width() // 2, HAUTEUR - 82))
+    elif cible is not None:
+        if cible[1] == "voiture":
+            _libre_bouton_action(BX, BY, BR, VERT_FLUO, lambda x, y, c: _ico_portiere(x, y, c), "OUVRIR")
+        else:
+            _libre_bouton_action(BX, BY, BR, JAUNE_CYBER, _ico_parler, "PARLER")
+    # ----- message
+    if LIBRE["msg"] and t_ms < LIBRE["msg_t"]:
+        tm = rendu_texte(police_jeu, LIBRE["msg"], True, BLANC_NEON)
+        r = tm.get_rect(center=(LARGEUR // 2, HAUTEUR - 130 if voit is not None else 90)).inflate(40, 16)
+        pygame.draw.rect(ecran, (8, 10, 22), r, border_radius=12)
+        pygame.draw.rect(ecran, CYAN_NEON, r, 2, border_radius=12)
+        ecran.blit(tm, tm.get_rect(center=r.center))
+    bio = _PC_BIOMES[_parc_biome(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))]
+    info = rendu_texte(police_petite, bio.upper(), True, BLANC_NEON)
+    ecran.blit(info, (LARGEUR // 2 - info.get_width() // 2, HAUTEUR - 36))
+
+
+def _libre_parler(k):
+    p = LIBRE["pnj"].get(k)
+    if p is None:
+        return
+    lignes = _LIBRE_PNJ[p["idx"]][2]
+    d = LIBRE["dial"]
+    if d is not None and d["k"] == k:
+        d["i"] += 1
+        if d["i"] >= len(lignes):
+            LIBRE["dial"] = None
+            return
+    else:
+        LIBRE["dial"] = {"k": k, "i": 0}
+    p["parle"] = True
+    d = LIBRE["dial"]
+    txt = lignes[d["i"]]
+    if "{INDICE}" in txt:
+        txt = txt.replace("{INDICE}", _libre_indice(PARC["x"], PARC["y"]))
+    d["txt"], d["t"] = txt, pygame.time.get_ticks()
+
+
 def jouer_parc():
-    """Boucle du parc (test solo) : déplacement, collisions, zones créées au fil du déplacement, affichage."""
+    """Boucle du parc : arène et Santa ont leur propre jeu ; sinon c'est le parc libre (promenade, PNJ, conduite)."""
     if not PARC["actif"]:
         return
     if SANTA["actif"]:
@@ -1698,66 +2640,7 @@ def jouer_parc():
     if ARENE["actif"]:
         jouer_arene()
         return
-    if (clic_detecte and rect_bouton_pause.collidepoint(clic_x, clic_y)) or pygame.key.get_pressed()[pygame.K_ESCAPE]:
-        parc_liberer()
-        lancer_transition(("etat", ETAT_MENU))
-        return
-    dx = dy = 0.0
-    vit = joueur_vitesse * _facteur_vitesse()
-    if joystick_actif:
-        vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
-        dist = math.hypot(vx, vy)
-        if dist > CTRL["dz"]:
-            dx, dy = vx / dist * vit, vy / dist * vit
-            if vx < -15:
-                PARC["face"] = 0
-            elif vx > 15:
-                PARC["face"] = 1
-    im = _in_deplacement()
-    if im is not None:
-        dx, dy = im[0] * vit, im[1] * vit
-        if im[0] < -0.2:
-            PARC["face"] = 0
-        elif im[0] > 0.2:
-            PARC["face"] = 1
-    if dx != 0 and not parc_bloque(PARC["x"] + dx, PARC["y"]):
-        PARC["x"] += dx
-    if dy != 0 and not parc_bloque(PARC["x"], PARC["y"] + dy):
-        PARC["y"] += dy
-    cam_x = int(min(max(PARC["x"] - LARGEUR // 2, 0), PARC_MONDE - LARGEUR))
-    cam_y = int(min(max(PARC["y"] - HAUTEUR // 2, 0), PARC_MONDE - HAUTEUR))
-    _parc_gerer(cam_x, cam_y)
-    _parc_decouvrir(PARC["x"], PARC["y"])
-    for cx in range(max(0, cam_x // PARC_CH), min(PARC_NC - 1, (cam_x + LARGEUR) // PARC_CH) + 1):
-        for cy in range(max(0, cam_y // PARC_CH), min(PARC_NC - 1, (cam_y + HAUTEUR) // PARC_CH) + 1):
-            surf = PARC["surf"].get((cx, cy))
-            px, py = cx * PARC_CH - cam_x, cy * PARC_CH - cam_y
-            if surf is not None:
-                ecran.blit(surf, (px, py))
-            else:
-                ecran.fill(_PC_HERBE, (px, py, PARC_CH, PARC_CH))        # zone pas encore prête : herbe unie
-    sx, sy = int(PARC["x"] - cam_x), int(PARC["y"] - cam_y)
-    pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 18, sy + 8, 36, 14))
-    if MODE_GRAPHIQUE == "REALISTE":
-        img = img_joueur_droite if PARC["face"] else img_joueur_gauche
-        ecran.blit(img, (sx - img.get_width() // 2, sy - img.get_height() // 2))
-    else:
-        pygame.draw.rect(ecran, VERT_FLUO, (sx - 16, sy - 16, 32, 32))
-    # mini-carte du côté opposé au bouton pause
-    mx0 = 24 if rect_bouton_pause.centerx > LARGEUR // 2 else LARGEUR - _PC_MINI - 24
-    if PARC["mini"] is not None:
-        ecran.blit(PARC["mini"], (mx0, 24))
-        k = _PC_MINI / PARC_MONDE
-        pygame.draw.circle(ecran, ROUGE_ALERTE, (mx0 + int(PARC["x"] * k), 24 + int(PARC["y"] * k)), 4)
-    # joystick tactile (le bouton TIR viendra avec le combat)
-    ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
-    DRAW.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
-    DRAW.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
-    DRAW.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
-    bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
-    bio = _PC_BIOMES[_parc_biome(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))]
-    info = rendu_texte(police_petite, f"{bio.upper()}  •  {int(clock.get_fps())} FPS  •  {len(PARC['surf'])} zones  •  {PARC['ms_gen']:.0f} ms", True, BLANC_NEON)
-    ecran.blit(info, (LARGEUR // 2 - info.get_width() // 2, HAUTEUR - 36))
+    jouer_libre()
 
 
 # ==================== SANTA'S SECRET : mission spéciale de Noël (ÉTAPE 1 : l'environnement seulement) ====================
@@ -13780,7 +14663,9 @@ async def main():
                         elif etat_actuel == ETAT_EDITEUR:
                             ED.update(drag=False, id=None, cible=None, bouton=None, selection=None, mode="deplacer")
                     elif _cible[0] == "parc":
-                        parc_demarrer()
+                        parc_demarrer(seed=libre_charger())
+                        libre_reset()
+                        _libre_depart()
                         etat_actuel = ETAT_PARC
                     elif _cible[0] == "santa":
                         santa_demarrer()
