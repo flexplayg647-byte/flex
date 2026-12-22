@@ -9649,6 +9649,165 @@ def dessiner_transition():
         dessiner_rideau(int(demi * (1.0 - lisser(t / (DUREE_REVELER * 1000.0)))))
 
 
+# ==================== RÉSEAUX OFFICIELS ET CONFIDENTIALITÉ (menu, en bas à gauche) ====================
+RESEAUX_LIENS = (
+    ("youtube", "https://www.youtube.com/@FlexCyberpunkOfficiel"),
+    ("facebook", "https://www.facebook.com/profile.php?id=61595735976172"),
+    ("tiktok", "https://www.tiktok.com/@flexcyberpunk?_r=1&_t=ZS-9CQr3ms4omV"),
+    ("instagram", "https://www.instagram.com/flex_cyberpunk?fqnt=NjVsem5rZzNleTFw"),
+)
+_RES_CACHE = {}
+
+
+def _reseaux_disposition():
+    """Rangée d'icônes en bas à gauche : 4 réseaux, puis (en ligne) la confidentialité."""
+    n = len(RESEAUX_LIENS) + (1 if IS_WEB else 0)
+    t, ec = 46, 12
+    place = LARGEUR // 2 - 160 - 40                                      # on s'arrête avant la signature du centre
+    while t > 32 and n * t + (n - 1) * ec > place:
+        t -= 2
+        ec = max(6, ec - 1)
+    return [pygame.Rect(24 + i * (t + ec), HAUTEUR - 24 - t, t, t) for i in range(n)]
+
+
+RES_RECTS = _reseaux_disposition()
+for _i, _r in enumerate(RES_RECTS):
+    globals()["rect_res_%d" % _i] = _r                                   # pour la navigation à la manette / au clavier
+
+
+def _ouvrir_lien(url):
+    """Ouvre une page dans le navigateur (le jeu reste ouvert derrière)."""
+    try:
+        import platform as _pfl
+        _pfl.window.open(url, "_blank")
+        return
+    except Exception:
+        pass
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
+def _ouvrir_confidentialite():
+    """Ouvre la page de confidentialité du jeu (confidentialite.html, à côté du jeu sur le site)."""
+    if not IS_WEB:
+        return
+    try:
+        import platform as _pfc
+        _pfc.window.eval("window.open(new URL('confidentialite.html', location.href).href, '_blank')")
+    except Exception:
+        pass
+
+
+def _res_logo_youtube(cx, cy, s):
+    w, h = int(s * 2.2), int(s * 1.55)
+    pygame.draw.rect(ecran, (255, 0, 0), (cx - w // 2, cy - h // 2, w, h), border_radius=int(h * 0.32))
+    pygame.draw.polygon(ecran, (255, 255, 255), [(cx - s * 0.28, cy - s * 0.45), (cx - s * 0.28, cy + s * 0.45), (cx + s * 0.52, cy)])
+
+
+def _res_logo_facebook(cx, cy, s):
+    r = int(s * 1.25)
+    cle = ("fb", r)
+    surf = _RES_CACHE.get(cle)
+    if surf is None:                                                     # le « f » est coupé par le cercle, comme le vrai logo
+        surf = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        pygame.draw.circle(surf, (24, 119, 242), (r, r), r)
+        t = pygame.font.SysFont(None, int(r * 2.5), bold=True).render("f", True, (255, 255, 255))
+        surf.blit(t, (r - t.get_width() // 2 + int(r * 0.1), 2 * r - int(t.get_height() * 0.86)))
+        masque = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        pygame.draw.circle(masque, (255, 255, 255, 255), (r, r), r)
+        surf.blit(masque, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        _RES_CACHE[cle] = surf
+    ecran.blit(surf, (cx - r, cy - r))
+
+
+def _res_logo_tiktok(cx, cy, s):
+    def note(couleur, ox, oy):
+        x, y = cx + ox, cy + oy
+        pygame.draw.circle(ecran, couleur, (int(x - s * 0.3), int(y + s * 0.5)), int(s * 0.42))
+        pygame.draw.line(ecran, couleur, (int(x + s * 0.06), int(y + s * 0.5)), (int(x + s * 0.06), int(y - s * 0.75)), max(3, int(s * 0.3)))
+        pygame.draw.lines(ecran, couleur, False, [(int(x + s * 0.06), int(y - s * 0.75)), (int(x + s * 0.32), int(y - s * 0.5)), (int(x + s * 0.62), int(y - s * 0.4))], max(3, int(s * 0.28)))
+    note((37, 244, 238), -1.6, -1.2)
+    note((254, 44, 85), 1.6, 1.2)
+    note((255, 255, 255), 0, 0)
+
+
+def _res_logo_instagram(cx, cy, s):
+    t = int(s * 2.1)
+    cle = ("ig", t)
+    surf = _RES_CACHE.get(cle)
+    if surf is None:
+        stops = [(0.0, (254, 218, 119)), (0.25, (250, 126, 30)), (0.5, (214, 41, 118)), (0.75, (150, 47, 191)), (1.0, (79, 91, 213))]
+        surf = pygame.Surface((t, t), pygame.SRCALPHA)
+        for y in range(t):
+            for x in range(t):
+                k = (x + (t - 1 - y)) / float(2 * t - 2)
+                for j in range(len(stops) - 1):
+                    if k <= stops[j + 1][0]:
+                        a = (k - stops[j][0]) / (stops[j + 1][0] - stops[j][0])
+                        c0, c1 = stops[j][1], stops[j + 1][1]
+                        surf.set_at((x, y), (int(c0[0] + (c1[0] - c0[0]) * a), int(c0[1] + (c1[1] - c0[1]) * a), int(c0[2] + (c1[2] - c0[2]) * a), 255))
+                        break
+        masque = pygame.Surface((t, t), pygame.SRCALPHA)
+        pygame.draw.rect(masque, (255, 255, 255, 255), (0, 0, t, t), border_radius=int(t * 0.28))
+        surf.blit(masque, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        _RES_CACHE[cle] = surf
+    ecran.blit(surf, (cx - t // 2, cy - t // 2))
+    e = max(2, int(t * 0.075))
+    pygame.draw.rect(ecran, (255, 255, 255), (cx - int(t * 0.34), cy - int(t * 0.34), int(t * 0.68), int(t * 0.68)), e, border_radius=int(t * 0.2))
+    pygame.draw.circle(ecran, (255, 255, 255), (cx, cy), int(t * 0.17), e)
+    pygame.draw.circle(ecran, (255, 255, 255), (cx + int(t * 0.2), cy - int(t * 0.2)), max(2, int(t * 0.05)))
+
+
+def _res_icone_confidentialite(cx, cy, s):
+    col = BLEU_CYBER
+    pts = [(cx - s * 0.95, cy - s * 0.9), (cx + s * 0.95, cy - s * 0.9), (cx + s * 0.95, cy + s * 0.1), (cx, cy + s * 1.05), (cx - s * 0.95, cy + s * 0.1)]
+    pygame.draw.polygon(ecran, col, pts, 3)
+    bw, bh = max(8, int(s * 0.85)), max(6, int(s * 0.62))
+    bx, by = cx - bw // 2, cy - int(s * 0.12)
+    pygame.draw.rect(ecran, col, (bx, by, bw, bh), border_radius=2)                                    # cadenas : corps
+    pygame.draw.arc(ecran, col, (bx + 2, by - int(s * 0.62), bw - 4, int(s * 0.95)), 0, math.pi, 2)    # cadenas : anse
+    pygame.draw.line(ecran, col, (bx + 2, by - int(s * 0.15)), (bx + 2, by), 2)
+    pygame.draw.line(ecran, col, (bx + bw - 3, by - int(s * 0.15)), (bx + bw - 3, by), 2)
+
+
+def dessiner_reseaux():
+    """Texte discret + logos des réseaux officiels + bouclier de confidentialité, en bas à gauche du menu."""
+    t = rendu_texte(police_petite, "Suivez-nous sur...", True, (140, 150, 185))
+    r0 = RES_RECTS[0]
+    ecran.blit(t, (r0.x + 2, r0.y - t.get_height() - 8))
+    for i, r in enumerate(RES_RECTS):
+        cx, cy = r.center
+        rad = r.width // 2
+        s = rad * 0.62
+        pygame.draw.circle(ecran, (14, 16, 30), (cx, cy), rad)
+        if i == 0:
+            _res_logo_youtube(cx, cy, s)
+        elif i == 1:
+            _res_logo_facebook(cx, cy, s)
+        elif i == 2:
+            _res_logo_tiktok(cx, cy, s)
+        elif i == 3:
+            _res_logo_instagram(cx, cy, s)
+        else:
+            _res_icone_confidentialite(cx, cy, s)
+        pygame.draw.circle(ecran, (70, 80, 120), (cx, cy), rad, 2)
+
+
+def _reseaux_clic(x, y):
+    """Vrai si le clic était sur une icône (et ouvre la page correspondante)."""
+    for i, r in enumerate(RES_RECTS):
+        if r.inflate(10, 10).collidepoint(x, y):
+            if i < len(RESEAUX_LIENS):
+                _ouvrir_lien(RESEAUX_LIENS[i][1])
+            else:
+                _ouvrir_confidentialite()
+            return True
+    return False
+
+
 def dessiner_marque(y_haut):
     """Signature du créateur (écrans hors jeu)."""
     l1 = rendu_texte(police_jeu, "FLEX CYBERPUNK", True, BLEU_CYBER)
@@ -11168,6 +11327,8 @@ if IS_WEB:
     PARAM_DEFS += [
         ("SECTION", "NOTIFICATIONS"),
         ("notifs", "Rappels du jeu", ["Non", "Oui"], 0),
+        ("SECTION", "CONFIDENTIALITÉ"),
+        ("ACTION", "Politique de confidentialité", "confidentialite"),
     ]
 PARAM_OPTIONS = {d[0]: d[2] for d in PARAM_DEFS if len(d) == 4}
 PARAM_DEFAUT = {d[0]: d[3] for d in PARAM_DEFS if len(d) == 4}
@@ -11501,6 +11662,8 @@ def traiter_tap_parametres(x, y):
                 _pfs.window.location.href = "supprimer-compte.html"
             elif genre == "action" and cle == "editeur":
                 lancer_transition(("etat", ETAT_EDITEUR))
+            elif genre == "action" and cle == "confidentialite":
+                _ouvrir_confidentialite()
             elif genre == "retour":
                 sauvegarder_parametres()
                 if PAR["origine"] == ETAT_JEU:
@@ -11559,7 +11722,7 @@ def dessiner_parametres():
                 tl = rendu_texte(police_aide, defn[1], True, BLANC_NEON)
                 ecran.blit(tl, (r.x + 18, r.centery - tl.get_height() // 2))
                 rb = pygame.Rect(r.right - 232, r.y + 8, 214, 46)
-                bouton_neon(rb, VIOLET_CYBER, "MODIFIER", police_petite, plein=True)
+                bouton_neon(rb, VIOLET_CYBER, "LIRE" if defn[2] == "confidentialite" else "MODIFIER", police_petite, plein=True)
                 if y_zone + 8 < r.centery < HAUTEUR - 8:
                     zones.append((rb, "action", defn[2], 0))
             y += 74
@@ -13152,6 +13315,7 @@ def _in_cibles():
         return []
     if e == ETAT_MENU:
         noms = ["rect_bouton_jouer", "rect_bouton_aide", "rect_bouton_boutique", "rect_icone_profil", "rect_icone_infos", "rect_icone_params", "rect_icone_defis", "rect_icone_devil", "rect_icone_santa"]
+        noms += ["rect_res_%d" % _k for _k in range(len(RES_RECTS))]
         if IS_WEB:
             noms += ["rect_bouton_multi", "rect_icone_classement", "rect_icone_skins"]
             if _inst_visible:
@@ -15453,7 +15617,9 @@ async def main():
         if etat_actuel == ETAT_MENU and SANTA.get("modal") and clic_detecte:
             _santa_modal_clic(clic_x, clic_y)
         elif etat_actuel == ETAT_MENU and clic_detecte:
-            if rect_bouton_jouer.collidepoint(clic_x, clic_y):
+            if _reseaux_clic(clic_x, clic_y):
+                pass
+            elif rect_bouton_jouer.collidepoint(clic_x, clic_y):
                 lancer_transition(("commencer",))
             elif rect_bouton_aide.collidepoint(clic_x, clic_y):
                 lancer_transition(("etat", ETAT_AIDE))
@@ -15840,6 +16006,7 @@ async def main():
             dessiner_pieces(LARGEUR // 2, 36)
             dessiner_avertissement()
             dessiner_marque(HAUTEUR - 84)
+            dessiner_reseaux()
 
             dessiner_halo(rect_icone_profil.centerx, rect_icone_profil.centery, 60, VERT_FLUO, 0.45, 2)
             DRAW.circle(ecran, GRIS_HACKER, rect_icone_profil.center, 35)
@@ -16015,6 +16182,37 @@ async def main():
                 ("", BLANC_NEON),
                 ("MODE INFINI : la difficulté augmente sans", VIOLET_CYBER),
                 ("fin, les missions n'ont pas de limite !", VIOLET_CYBER),
+                ("", BLANC_NEON),
+                ("BOUTIQUE ET PIÈCES", JAUNE_CYBER),
+                ("Chaque mission rapporte des pièces", BLANC_NEON),
+                ("Les articles sont chers : mérite-les !", BLANC_NEON),
+                ("Touche un article pour lire ses détails", BLANC_NEON),
+                ("ARMURE : bouclier, armure réactive,", BLANC_NEON),
+                ("bouclier régénérant, seconde chance", BLANC_NEON),
+                ("ARMES : cadence, puissance anti-Boss, tir", BLANC_NEON),
+                ("perforant, tir critique, laser accéléré", BLANC_NEON),
+                ("GADGETS : hack, potions, chrono, bottes", BLANC_NEON),
+                ("turbo, brouilleur de drones, aimant à", BLANC_NEON),
+                ("potions, générateur de potions", BLANC_NEON),
+                ("SKINS DE LASER : des dizaines de couleurs", BLANC_NEON),
+                ("", BLANC_NEON),
+                ("PARC LIBRE", CYAN_NEON),
+                ("Balade-toi sans stress dans la grande ville", BLANC_NEON),
+                ("Parle aux habitants : bouton PARLER", BLANC_NEON),
+                ("Près d'une voiture : bouton OUVRIR", BLANC_NEON),
+                ("Conduite : volant à gauche, pédales à droite", BLANC_NEON),
+                ("GAZ pour avancer, FREIN pour t'arrêter puis", BLANC_NEON),
+                ("reculer. Bouton SORTIR pour descendre", BLANC_NEON),
+                ("Les voitures contournent les places en rond", BLANC_NEON),
+                ("", BLANC_NEON),
+                ("OBJETS CACHÉS", VERT_FLUO),
+                ("Des puces de données et des clés néon", BLANC_NEON),
+                ("brillent quand tu t'approches. Les habitants", BLANC_NEON),
+                ("peuvent t'indiquer la direction !", BLANC_NEON),
+                ("", BLANC_NEON),
+                ("SUIVEZ-NOUS", ROSE_SYNTH),
+                ("Nos réseaux officiels sont en bas à gauche", BLANC_NEON),
+                ("du menu, avec la page de confidentialité.", BLANC_NEON),
                 ("", BLANC_NEON),
                 ("---", BLANC_NEON),
                 ("", BLANC_NEON),
