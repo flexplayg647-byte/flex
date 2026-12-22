@@ -1696,12 +1696,17 @@ def parc_liberer():
 # La ville est toujours la même (son numéro est mémorisé) : les objets cachés trouvés restent trouvés.
 LIBRE_FICHIER = "flex_parc_libre.json"
 LIBRE_PX_M = 16.0                                   # 16 px = 1 mètre (vitesse affichée, distances des indices)
-LIBRE_VMAX, LIBRE_VMAX_ARR = 7.6, -2.6              # vitesse max de la voiture du joueur (px par image) en avant / en arrière
-LIBRE_CAP_TRAFIC, LIBRE_CAP_GARES, LIBRE_CAP_PASSANTS = 12, 8, 20
+LIBRE_VMAX, LIBRE_VMAX_ARR = 7.6, -2.4              # vitesse max de la voiture du joueur (px par image) en avant / en arrière
+LIBRE_CAP_TRAFIC, LIBRE_CAP_GARES = 12, 8
+LIBRE_CAP_TROTTOIR, LIBRE_CAP_PROMENEURS = 12, 9
 LIBRE_R_VOIT = 18                                   # rayon des 3 cercles de collision d'une voiture
+LIBRE_RR, LIBRE_RT = 300.0, 40.0                    # rond-point : rayon de la voie, rayon des arcs d'entrée / sortie
+LIBRE_BETA = math.asin((30.0 + LIBRE_RT) / (LIBRE_RR + LIBRE_RT))      # décalage d'entrée / sortie du rond-point
+LIBRE_VOLANT_MAX = 2.0                              # le volant tourne de 115° de chaque côté
 LIBRE = {"seed": 1, "trouves": set(), "voitures": [], "passants": [], "pnj": {}, "caches": {}, "zones": set(), "defs": {},
-         "voit": None, "msg": "", "msg_t": 0, "dial": None, "t": 0.0, "nid": 0, "cam_dx": 0.0, "cam_dy": 0.0,
-         "e_prev": False, "act_t": -1000, "fx": [], "t_spawn": 0.0}
+         "figs": {}, "voit": None, "msg": "", "msg_t": 0, "dial": None, "t": 0.0, "nid": 0, "cam": None,
+         "e_prev": False, "act_t": -1000, "fx": [], "t_spawn": 0.0, "doigts": {}, "souris": None,
+         "volant": 0.0, "volant_cible": 0.0, "gaz": 0.0, "frein": 0.0, "t_ar": 0.0}
 
 # (couleur de la carrosserie, couleur néon sous la voiture)
 _LIBRE_COUL = [((190, 40, 120), (0, 230, 255)), ((30, 110, 170), (255, 40, 200)), ((104, 110, 132), (0, 230, 255)),
@@ -1718,8 +1723,8 @@ _LIBRE_PNJ = [
     ("Vieux Kaito", 6, ["Avant, ici, c'était un vrai parc. Les arbres cachaient des secrets.", "Regarde derrière les bâtiments et au fond des bois. Les clés néon sont rares, elles se cachent bien."]),
     ("Mira", 1, ["J'ai trouvé une puce brillante hier ! Puis je l'ai perdue en jouant...", "{INDICE}"]),
     ("Agent Voss", 5, ["Circulez, il n'y a rien à voir. ...Roulez doucement quand même.", "Les clés néon ouvrent des choses importantes, paraît-il. Je n'ai rien dit."]),
-    ("Rusty le mécano", 2, ["Une voiture, ça se conduit en douceur : accélère, tourne, freine.", "Joystick vers le haut pour accélérer, vers le bas pour freiner puis reculer."]),
-    ("Lyra la cartographe", 4, ["Les routes sont tracées tous les 200 mètres environ. Les places piétonnes, elles, sont interdites aux voitures.", "{INDICE}"]),
+    ("Rusty le mécano", 2, ["Une voiture, ça se conduit en douceur : accélère, tourne, freine.", "Le volant à gauche, les pédales à droite : gaz pour avancer, frein pour t'arrêter puis reculer."]),
+    ("Lyra la cartographe", 4, ["Les routes sont tracées tous les 200 mètres environ. Les voitures font le tour des places en rond-point.", "{INDICE}"]),
     ("B-4R, barman androïde", 0, ["Je sers des cocktails sans alcool. Les humains cherchent tous des puces, non ?", "Les passants s'écartent quand tu roules vite. Sois prudent."]),
     ("Luna la chanteuse", 3, ["La ville chante en néon, ce soir.", "{INDICE}"]),
 ]
@@ -1757,16 +1762,46 @@ def libre_sauver():
 
 def libre_reset():
     """Vide tout ce qui vit dans la ville (le numéro de la ville et les trouvailles sont conservés)."""
-    LIBRE.update(voitures=[], passants=[], pnj={}, caches={}, zones=set(), defs={}, voit=None, msg="", msg_t=0, dial=None,
-                 t=0.0, nid=0, cam_dx=0.0, cam_dy=0.0, e_prev=False, act_t=-1000, fx=[], t_spawn=0.0)
+    LIBRE.update(voitures=[], passants=[], pnj={}, caches={}, zones=set(), defs={}, figs={}, voit=None, msg="", msg_t=0, dial=None,
+                 t=0.0, nid=0, cam=None, e_prev=False, act_t=-1000, fx=[], t_spawn=0.0, doigts={}, souris=None,
+                 volant=0.0, volant_cible=0.0, gaz=0.0, frein=0.0, t_ar=0.0)
 
 
 def _libre_norm(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
+def _libre_vers(a, cible, pas):
+    """Tourne l'angle a vers cible d'au plus 'pas' radians (rotation douce, jamais de demi-tour instantané)."""
+    d = _libre_norm(cible - a)
+    return _libre_norm(a + max(-pas, min(pas, d)))
+
+
 def _libre_message(txt, ms=2800):
     LIBRE["msg"], LIBRE["msg_t"] = txt, pygame.time.get_ticks() + ms
+
+
+# ---------- commandes tactiles : doigts posés sur les pédales ----------
+def libre_evenement(event):
+    """Suit les doigts (et la souris) pour savoir si une pédale est enfoncée ; le volant utilise le joystick habituel."""
+    t = event.type
+    if t in (pygame.FINGERDOWN, pygame.FINGERMOTION):
+        LIBRE["doigts"][event.finger_id] = (event.x * LARGEUR, event.y * HAUTEUR)
+    elif t == pygame.FINGERUP:
+        LIBRE["doigts"].pop(event.finger_id, None)
+    elif t == pygame.MOUSEBUTTONDOWN and event.button == 1 and not getattr(event, "touch", False):
+        LIBRE["souris"] = pos_ev(event)
+    elif t == pygame.MOUSEMOTION and LIBRE["souris"] is not None and not getattr(event, "touch", False):
+        LIBRE["souris"] = pos_ev(event)
+    elif t == pygame.MOUSEBUTTONUP and event.button == 1:
+        LIBRE["souris"] = None
+
+
+def _libre_pedales():
+    """Rectangles tactiles des pédales : (frein, gaz), à droite de l'écran."""
+    gaz = pygame.Rect(LARGEUR - 150, HAUTEUR - 300, 110, 230)
+    frein = pygame.Rect(LARGEUR - 290, HAUTEUR - 240, 120, 170)
+    return frein, gaz
 
 
 # ---------- dessin des voitures (vue du dessus, dessinées par le code puis tournées) ----------
@@ -1834,6 +1869,21 @@ def _libre_voiture_touche_decor(x, y, ang):
     return False
 
 
+def _libre_chevauche(c, x, y, ang):
+    """Vrai si la voiture c, placée en (x, y), toucherait une autre voiture."""
+    ca, sa = math.cos(ang), math.sin(ang)
+    lim = (2 * LIBRE_R_VOIT - 4) ** 2
+    for o in LIBRE["voitures"]:
+        if o is c or abs(o["x"] - x) > 100 or abs(o["y"] - y) > 100:
+            continue
+        for d in (-22, 0, 22):
+            ax, ay = x + ca * d, y + sa * d
+            for bx, by in _libre_cercles(o):
+                if (ax - bx) ** 2 + (ay - by) ** 2 < lim:
+                    return True
+    return False
+
+
 def _libre_bloque_pieton(x, y, r=14):
     """Vrai si un piéton à (x, y) heurte une voiture."""
     lim = (LIBRE_R_VOIT + r) ** 2
@@ -1849,6 +1899,16 @@ def _libre_bloque_pieton(x, y, r=14):
 def _libre_dans_place(x, y, marge=0):
     pl = _parc_place_proche(x, y)
     return pl is not None and (x - pl[0]) ** 2 + (y - pl[1]) ** 2 < (PARC_R_PLACE + marge) ** 2
+
+
+def _libre_axe_k(v):
+    return min(PARC_NAXES - 1, max(0, int(round((v - PARC_DEC) / PARC_PAS))))
+
+
+def _libre_sur_route(x, y, marge=0):
+    """Vrai si (x, y) est sur une chaussée (ou une place) : on n'y gare jamais une voiture."""
+    m = 61 + marge
+    return _parc_dist_axe(x) < m or _parc_dist_axe(y) < m or _libre_dans_place(x, y, marge)
 
 
 def _libre_dmin():
@@ -1926,7 +1986,7 @@ def _libre_pnj_zone(cx, cy):
     """PNJ de la zone (ou None) : toujours le même à la même place pour une même ville."""
     rng = random.Random((LIBRE["seed"] * 1000003) ^ (cx * 7919) ^ (cy * 104729) ^ 0x2f1)
     d = _parc_gen(cx, cy)
-    a1, rr = rng.uniform(0, 6.283), rng.uniform(130, 220)
+    a1, rr = rng.uniform(0, 6.283), rng.uniform(190, 250)
     qx, qy = rng.randint(80, PARC_CH - 80), rng.randint(80, PARC_CH - 80)
     idx, roll, dirn = rng.randrange(len(_LIBRE_PNJ)), rng.random(), rng.uniform(0, 6.283)
     if d["fontaine"] is not None:                                       # il y a toujours quelqu'un sur une place
@@ -1935,13 +1995,59 @@ def _libre_pnj_zone(cx, cy):
         x, y = cx * PARC_CH + qx, cy * PARC_CH + qy
     else:
         return None
-    if parc_bloque(x, y, 14):
+    if parc_bloque(x, y, 14) or (d["fontaine"] is None and _libre_sur_route(x, y, 10)):
         return None
     return {"x": float(x), "y": float(y), "idx": idx, "ang": dirn, "parle": False}
 
 
+def _libre_figs_zone(cx, cy):
+    """Gens immobiles de la zone : assis sur les bancs, groupes devant la fontaine, au bord des étangs, devant les arbres..."""
+    rng = random.Random((LIBRE["seed"] * 7919) ^ (cx * 15485863) ^ (cy * 32452843) ^ 0x71)
+    d = _parc_gen(cx, cy)
+    out = []
+
+    def pers(x, y, ang, pose):
+        if parc_bloque(x, y, 9) or (pose != "assis" and _libre_sur_route(x, y, 12) and d["fontaine"] is None):
+            return
+        out.append({"x": float(x), "y": float(y), "ang": ang, "pose": pose, "coul": rng.randrange(len(_LIBRE_VETES)),
+                    "acc": rng.choice((0, 0, 1, 2)), "phase": rng.uniform(0, 6.28), "regard0": rng.uniform(-0.5, 0.5)})
+
+    for bx, by, bw, bh in d["bancs"]:                                    # gens assis sur les bancs, face à l'allée
+        if rng.random() < 0.55:
+            x, y = bx + bw / 2.0, by + bh / 2.0
+            if bw < bh:
+                ax = PARC_DEC + _libre_axe_k(x) * PARC_PAS
+                ang = 0.0 if ax > x else math.pi
+            else:
+                ay = PARC_DEC + _libre_axe_k(y) * PARC_PAS
+                ang = math.pi / 2 if ay > y else -math.pi / 2
+            pers(x, y, ang, "assis")
+    if d["fontaine"] is not None:                                        # groupes debout autour de la fontaine
+        fx, fy, _r = d["fontaine"]
+        for _ in range(rng.randint(4, 8)):
+            a, r = rng.uniform(0, 6.283), rng.uniform(112, 150)
+            pers(fx + math.cos(a) * r, fy + math.sin(a) * r, a + math.pi + rng.uniform(-0.4, 0.4), "debout")
+    for ex, ey, rx, ry in d["etangs"]:                                   # au bord de l'eau
+        for _ in range(rng.randint(1, 2)):
+            if rng.random() < 0.7:
+                a = rng.uniform(0, 6.283)
+                x, y = ex + math.cos(a) * (rx + 22), ey + math.sin(a) * (ry + 22)
+                pers(x, y, math.atan2(ey - y, ex - x) + rng.uniform(-0.3, 0.3), "debout")
+    if d["biome"] in (0, 1, 3) and d["arbres"] and rng.random() < 0.4:  # quelqu'un qui admire un arbre
+        tx, ty, tr_ = rng.choice(d["arbres"])
+        a = rng.uniform(0, 6.283)
+        x, y = tx + math.cos(a) * (tr_ + 20), ty + math.sin(a) * (tr_ + 20)
+        pers(x, y, math.atan2(ty - y, tx - x), "debout")
+    if rng.random() < 0.14:                                              # deux personnes qui discutent
+        x, y = cx * PARC_CH + rng.randint(90, PARC_CH - 90), cy * PARC_CH + rng.randint(90, PARC_CH - 90)
+        a = rng.uniform(0, 6.283)
+        pers(x, y, a + math.pi, "debout")
+        pers(x + math.cos(a) * 26, y + math.sin(a) * 26, a, "debout")
+    return out
+
+
 def _libre_gerer_zones(pzx, pzy):
-    """Fabrique PNJ et objets cachés des zones proches (2 zones par image au plus) et oublie ceux des zones lointaines."""
+    """Fabrique PNJ, gens immobiles et objets cachés des zones proches (2 zones par image au plus) et oublie ceux des zones lointaines."""
     rang = 3
     vus = LIBRE["zones"]
     manque = [(cx, cy) for cx in range(max(0, pzx - rang), min(PARC_NC - 1, pzx + rang) + 1)
@@ -1952,6 +2058,9 @@ def _libre_gerer_zones(pzx, pzy):
         p = _libre_pnj_zone(cx, cy)
         if p is not None:
             LIBRE["pnj"][(cx, cy)] = p
+        figs = _libre_figs_zone(cx, cy)
+        if figs:
+            LIBRE["figs"][(cx, cy)] = figs
         for ch in _libre_cache_defs(cx, cy):
             if ch["cle"] in LIBRE["trouves"]:
                 continue
@@ -1965,6 +2074,7 @@ def _libre_gerer_zones(pzx, pzy):
     for cle in [c for c in vus if abs(c[0] - pzx) > rang + 1 or abs(c[1] - pzy) > rang + 1]:
         vus.discard(cle)
         LIBRE["pnj"].pop(cle, None)
+        LIBRE["figs"].pop(cle, None)
         LIBRE["caches"].pop(cle, None)
     if len(LIBRE["defs"]) > 900:
         LIBRE["defs"].clear()
@@ -1984,12 +2094,174 @@ def _libre_ramasser(px, py):
                 _libre_message("CLÉ NÉON TROUVÉE !  (%d)" % nb, 3200)
 
 
-# ---------- voitures ----------
+# ---------- circulation : les voitures suivent les routes, tournent aux carrefours et font le tour des places en rond-point ----------
 def _libre_nouvelle_voiture(x, y, ang, mode, coul=None, vmax=None):
     LIBRE["nid"] += 1
     return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "v": 0.0,
-            "coul": random.randrange(len(_LIBRE_COUL)) if coul is None else coul, "mode": mode,
-            "axe": None, "pos_axe": 0.0, "vmax": vmax or random.uniform(2.4, 3.8), "attente": 0.0, "demi": None}
+            "coul": random.randrange(len(_LIBRE_COUL)) if coul is None else coul, "mode": mode, "etat": "ligne",
+            "axe": None, "sens": 1, "pos_axe": 0.0, "dec": None, "traj": None, "vmax": vmax or random.uniform(2.3, 3.5),
+            "attente": 0.0, "demi": None, "abandon": False}
+
+
+def _libre_cap(axe, sens):
+    if axe == "h":
+        return 0.0 if sens > 0 else math.pi
+    return math.pi / 2 if sens > 0 else -math.pi / 2
+
+
+def _rot(u, a):
+    ca, sa = math.cos(a), math.sin(a)
+    return (u[0] * ca - u[1] * sa, u[0] * sa + u[1] * ca)
+
+
+def _libre_prochain_carrefour(c):
+    """(i, j, distance jusqu'au centre) du prochain carrefour devant une voiture en ligne droite, ou None."""
+    if c["axe"] == "h":
+        j = _libre_axe_k(c["pos_axe"])
+        t = (c["x"] - PARC_DEC) / PARC_PAS
+        i = int(math.floor(t)) + 1 if c["sens"] > 0 else int(math.ceil(t)) - 1
+        if not (0 <= i < PARC_NAXES):
+            return None
+        return i, j, (PARC_DEC + i * PARC_PAS - c["x"]) * c["sens"]
+    i = _libre_axe_k(c["pos_axe"])
+    t = (c["y"] - PARC_DEC) / PARC_PAS
+    j = int(math.floor(t)) + 1 if c["sens"] > 0 else int(math.ceil(t)) - 1
+    if not (0 <= j < PARC_NAXES):
+        return None
+    return i, j, (PARC_DEC + j * PARC_PAS - c["y"]) * c["sens"]
+
+
+def _libre_arc(O, R, u0, sens, phi_max, h0):
+    return {"O": O, "R": R, "u0": u0, "sens": sens, "phi": 0.0, "phi_max": phi_max, "h0": h0}
+
+
+def _libre_decider(c, i, j, plaza):
+    """La voiture arrive à un carrefour : tout droit, à droite ou à gauche (toujours vers une route qui mène quelque part)."""
+    hx, hy = int(round(math.cos(c["ang"]))), int(round(math.sin(c["ang"])))
+    N = PARC_NAXES
+    choix = []
+    if 0 <= i + hx < N and 0 <= j + hy < N:
+        choix.append(("droit", 0.5))
+    if 0 <= i - hy < N and 0 <= j + hx < N:
+        choix.append(("droite", 0.27))
+    if 0 <= i + hy < N and 0 <= j - hx < N:
+        choix.append(("gauche", 0.23))
+    c["dec"] = (i, j)
+    if not choix:
+        return
+    r, tot = random.uniform(0, sum(w for _n, w in choix)), 0.0
+    quoi = choix[-1][0]
+    for n, w in choix:
+        tot += w
+        if r <= tot:
+            quoi = n
+            break
+    Cx, Cy = PARC_DEC + i * PARC_PAS, PARC_DEC + j * PARC_PAS
+    ang = c["ang"]
+    hv, rv = (math.cos(ang), math.sin(ang)), (-math.sin(ang), math.cos(ang))
+    if plaza:                                                            # rond-point : on entre toujours, on choisit la sortie
+        psi_in = math.atan2(-hv[1], -hv[0])
+        m_in = int(round(psi_in / (math.pi / 2))) % 4
+        pas_sortie = {"droite": 1, "droit": 2, "gauche": 3}[quoi]
+        m_out = (m_in - pas_sortie) % 4
+        th_in = m_in * math.pi / 2 - LIBRE_BETA
+        O = (Cx + (LIBRE_RR + LIBRE_RT) * math.cos(th_in), Cy + (LIBRE_RR + LIBRE_RT) * math.sin(th_in))
+        arc = _libre_arc(O, LIBRE_RT, (rv[1] * -1.0 * -1.0 * -1.0, rv[0] * 1.0), 1, math.pi / 2 - LIBRE_BETA, ang)
+        arc["u0"] = (math.sin(ang), -math.cos(ang))                      # = -rv
+        E = (O[0] + LIBRE_RT * arc["u0"][0], O[1] + LIBRE_RT * arc["u0"][1])
+        c["x"], c["y"] = E
+        arc.update(C=(Cx, Cy), ij=(i, j), m_out=m_out, th_in=th_in)
+        c["traj"], c["etat"] = arc, "entree"
+        return
+    if quoi == "droit":
+        return
+    if quoi == "droite":
+        P = (Cx + 30 * rv[0] - 30 * hv[0], Cy + 30 * rv[1] - 30 * hv[1])
+        R = 30.0
+        O = (P[0] - R * hv[0] + R * rv[0], P[1] - R * hv[1] + R * rv[1])
+        arc = _libre_arc(O, R, (-rv[0], -rv[1]), 1, math.pi / 2, ang)
+    else:
+        P = (Cx + 30 * rv[0] + 30 * hv[0], Cy + 30 * rv[1] + 30 * hv[1])
+        R = 90.0
+        O = (P[0] - R * hv[0] - R * rv[0], P[1] - R * hv[1] - R * rv[1])
+        arc = _libre_arc(O, R, (rv[0], rv[1]), -1, math.pi / 2, ang)
+    c["x"], c["y"] = O[0] + R * arc["u0"][0], O[1] + R * arc["u0"][1]
+    arc.update(C=(Cx, Cy), ij=(i, j), m_out=None)
+    c["traj"], c["etat"] = arc, "virage"
+
+
+def _libre_fin_arc(c):
+    """Fin d'un virage ou d'une sortie de rond-point : la voiture reprend sa voie sur la nouvelle route."""
+    t = c["traj"]
+    ang = _libre_norm(t["h0"] + t["sens"] * t["phi_max"])
+    hx, hy = int(round(math.cos(ang))), int(round(math.sin(ang)))
+    Cx, Cy = t["C"]
+    if abs(hx) == 1:
+        c["axe"], c["sens"], c["pos_axe"] = "h", hx, Cy
+    else:
+        c["axe"], c["sens"], c["pos_axe"] = "v", hy, Cx
+    c["ang"], c["etat"], c["traj"], c["dec"] = _libre_cap(c["axe"], c["sens"]), "ligne", None, t["ij"]
+
+
+def _libre_fin_entree(c):
+    """Fin de l'arc d'entrée : la voiture est sur le rond-point."""
+    t = c["traj"]
+    Cx, Cy = t["C"]
+    th = t["th_in"]
+    th_out = t["m_out"] * math.pi / 2 + LIBRE_BETA
+    c["th"], c["reste"] = th, (th - th_out) % (2 * math.pi)
+    c["etat"] = "rond"
+    c["x"], c["y"] = Cx + LIBRE_RR * math.cos(th), Cy + LIBRE_RR * math.sin(th)
+    c["ang"] = th - math.pi / 2
+
+
+def _libre_debut_sortie(c):
+    t = c["traj"]
+    Cx, Cy = t["C"]
+    th = t["m_out"] * math.pi / 2 + LIBRE_BETA
+    O = (Cx + (LIBRE_RR + LIBRE_RT) * math.cos(th), Cy + (LIBRE_RR + LIBRE_RT) * math.sin(th))
+    arc = _libre_arc(O, LIBRE_RT, (-math.cos(th), -math.sin(th)), 1, math.pi / 2 - LIBRE_BETA, th - math.pi / 2)
+    arc.update(C=(Cx, Cy), ij=t["ij"], m_out=t["m_out"])
+    # la sortie finit sur la voie qui s'éloigne du rond-point dans la direction de m_out
+    arc["h0"] = th - math.pi / 2
+    c["traj"], c["etat"] = arc, "sortie"
+
+
+def _libre_doit_ceder(c, i, j, plaza, dist, d_entree):
+    """Priorité : on laisse passer ce qui est déjà dans le carrefour ou sur le rond-point."""
+    if not (d_entree - 8 < dist < d_entree + 80):
+        return False
+    Cx, Cy = PARC_DEC + i * PARC_PAS, PARC_DEC + j * PARC_PAS
+    for o in LIBRE["voitures"]:
+        if o is c or o["mode"] == "gare":
+            continue
+        if plaza:
+            if o.get("etat") in ("rond", "entree"):
+                psi_in = math.atan2(-math.sin(c["ang"]), -math.cos(c["ang"]))
+                m_in = int(round(psi_in / (math.pi / 2))) % 4
+                th_in = m_in * math.pi / 2 - LIBRE_BETA
+                th_o = o["th"] if o.get("etat") == "rond" else th_in
+                if 0.0 < (th_o - th_in) % (2 * math.pi) < 0.9:
+                    return True
+        elif abs(o["x"] - Cx) < 95 and abs(o["y"] - Cy) < 95:
+            if o["mode"] == "joueur" or o.get("etat") != "ligne" or o["axe"] != c["axe"]:
+                if o["mode"] == "joueur" or math.hypot(o["x"] - Cx, o["y"] - Cy) < dist:
+                    return True
+    return False
+
+
+def _libre_demi_tour(c):
+    """Dernier recours (bouchon qui dure) : demi-tour sur place."""
+    a0 = c["ang"]
+    if c["axe"] == "v":
+        x1, y1 = 2 * c["pos_axe"] - c["x"], c["y"]
+    else:
+        x1, y1 = c["x"], 2 * c["pos_axe"] - c["y"]
+    a1 = _libre_norm(a0 + math.pi)
+    if _libre_chevauche(c, x1, y1, a1):                                  # la voie d'en face n'est pas libre : on patiente encore
+        c["attente"] = 300.0
+        return
+    c["demi"] = {"t": 0.0, "a0": a0, "a1": a1, "x0": c["x"], "y0": c["y"], "x1": x1, "y1": y1}
 
 
 def _libre_libre_pour_voiture(x, y, ang, ecart):
@@ -2006,18 +2278,29 @@ def _libre_spawn_trafic(px, py, dm):
     if p is None:
         return
     o, a, x, y = p
-    s = random.choice((-1, 1))
-    ang = (math.pi / 2 if s > 0 else -math.pi / 2) if o == "v" else (0.0 if s > 0 else math.pi)
+    sens = random.choice((-1, 1))
+    c = _libre_nouvelle_voiture(0, 0, 0.0, "trafic")
+    c["axe"], c["sens"], c["pos_axe"] = o, sens, a
+    c["x"], c["y"] = (a, y) if o == "v" else (x, a)
+    if _libre_prochain_carrefour(c) is None:                             # la route finit là : on roule dans l'autre sens
+        c["sens"] = sens = -sens
+        if _libre_prochain_carrefour(c) is None:
+            return
+    ang = _libre_cap(o, sens)
     hx, hy = math.cos(ang), math.sin(ang)
     x, y = (a - 30 * hy, y) if o == "v" else (x, a + 30 * hx)          # voie de droite
     if not _libre_libre_pour_voiture(x, y, ang, 150):
         return
-    c = _libre_nouvelle_voiture(x, y, ang, "trafic")
-    c["axe"], c["pos_axe"], c["v"] = o, a, c["vmax"] * 0.9
+    c["x"], c["y"], c["ang"], c["v"] = x, y, ang, c["vmax"] * 0.9
+    cf = _libre_prochain_carrefour(c)
+    plaza = cf[0] % 3 == 1 and cf[1] % 3 == 1
+    if cf[2] < (336.0 if plaza else 66.0):
+        c["dec"] = (cf[0], cf[1])
     LIBRE["voitures"].append(c)
 
 
 def _libre_spawn_gare(px, py, dm):
+    """Voiture garée : toujours en dehors des chaussées, des carrefours et des places."""
     p = _libre_point_route(px, py, dm, dm + 400)
     if p is None:
         return
@@ -2027,27 +2310,41 @@ def _libre_spawn_gare(px, py, dm):
         x, ang = a + cote * 90, random.choice((math.pi / 2, -math.pi / 2))
     else:
         y, ang = a + cote * 90, random.choice((0.0, math.pi))
+    if _libre_sur_route(x, y, 24):
+        return
     if _libre_libre_pour_voiture(x, y, ang, 110):
         LIBRE["voitures"].append(_libre_nouvelle_voiture(x, y, ang, "gare"))
 
 
 def _libre_depart():
-    """Deux voitures garées près du départ, pour que le joueur découvre tout de suite la conduite."""
+    """Deux voitures garées près du départ (hors de la route), pour que le joueur découvre tout de suite la conduite."""
     px, py = PARC["x"], PARC["y"]
     for dx_, dy_, ang, coul in ((90, -70, math.pi / 2, 0), (-90, 50, -math.pi / 2, 1)):
         x, y = px + dx_, py + dy_
-        if not _libre_voiture_touche_decor(x, y, ang):
+        if not _libre_voiture_touche_decor(x, y, ang) and not _libre_sur_route(x, y, 24):
             LIBRE["voitures"].append(_libre_nouvelle_voiture(x, y, ang, "gare", coul=coul))
     _libre_message("BIENVENUE ! APPROCHE-TOI D'UNE VOITURE ET OUVRE LA PORTIÈRE", 6000)
 
 
-def _libre_demi_tour(c):
-    a0 = c["ang"]
-    if c["axe"] == "v":
-        x1, y1 = 2 * c["pos_axe"] - c["x"], c["y"]
-    else:
-        x1, y1 = c["x"], 2 * c["pos_axe"] - c["y"]
-    c["demi"] = {"t": 0.0, "a0": a0, "a1": _libre_norm(a0 + math.pi), "x0": c["x"], "y0": c["y"], "x1": x1, "y1": y1}
+def _libre_vitesse_cible(c, obst):
+    """Vitesse voulue : on freine derrière tout ce qui est devant (voiture, piéton, joueur)."""
+    hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+    dev = 9999.0
+    for ox, oy, w, oid in obst:
+        if oid == c["id"]:
+            continue
+        rx, ry = ox - c["x"], oy - c["y"]
+        along = rx * hx + ry * hy
+        if along < 8 or along > 170:
+            continue
+        if abs(-rx * hy + ry * hx) < w and along < dev:
+            dev = along
+    vc = c["vmax"]
+    if dev < 100:
+        vc = 0.0
+    elif dev < 170:
+        vc = c["vmax"] * (dev - 100) / 70.0
+    return vc, dev
 
 
 def _libre_maj_voitures(f, px, py):
@@ -2068,7 +2365,7 @@ def _libre_maj_voitures(f, px, py):
             continue
         if c["mode"] != "trafic":
             continue
-        if c["demi"] is not None:                                        # demi-tour en cours
+        if c["demi"] is not None:                                        # demi-tour en cours (rare)
             d = c["demi"]
             d["t"] += f
             k = min(1.0, d["t"] / 42.0)
@@ -2079,60 +2376,115 @@ def _libre_maj_voitures(f, px, py):
             c["v"] = 0.0
             if k >= 1.0:
                 c["ang"], c["demi"], c["attente"] = d["a1"], None, 0.0
+                c["sens"], c["dec"] = -c["sens"], None
+                if _libre_chevauche(c, c["x"], c["y"], c["ang"]):
+                    c["mort"] = True
             continue
-        hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
-        dev = 9999.0
-        for ox, oy, w, oid in obst:
-            if oid == c["id"]:
-                continue
-            rx, ry = ox - c["x"], oy - c["y"]
-            along = rx * hx + ry * hy
-            if along < 8 or along > 170:
-                continue
-            if abs(-rx * hy + ry * hx) < w and along < dev:
-                dev = along
-        vc = c["vmax"]
-        if dev < 100:
-            vc = 0.0
-        elif dev < 170:
-            vc = c["vmax"] * (dev - 100) / 70.0
+        vc, dev = _libre_vitesse_cible(c, obst)
+        etat = c["etat"]
+        cede = False
+        if etat == "ligne":
+            cf = _libre_prochain_carrefour(c)
+            if cf is not None:
+                i, j, dist = cf
+                plaza = i % 3 == 1 and j % 3 == 1
+                d_entree = 332.7 if plaza else 60.0
+                if c["dec"] != (i, j):
+                    if dist <= d_entree:
+                        _libre_decider(c, i, j, plaza)
+                        etat = c["etat"]
+                    elif _libre_doit_ceder(c, i, j, plaza, dist, d_entree):
+                        cede = True
+                        vc = 0.0 if dist < d_entree + 40 else min(vc, 1.2)
+        if etat in ("virage", "entree", "sortie"):
+            t = c["traj"]
+            vc = min(vc, 2.0 if t["sens"] > 0 else 2.4)
+        elif etat == "rond":
+            vc = min(vc, 2.7)
         if c["v"] < vc:
             c["v"] = min(vc, c["v"] + 0.05 * f)
         else:
             c["v"] = max(vc, c["v"] - 0.20 * f)
-        if c["v"] < 0.15 and dev < 100:
+        if c["v"] < 0.15 and (dev < 100 or cede):
             c["attente"] += f
         else:
             c["attente"] = max(0.0, c["attente"] - f)
-        ax, ay = c["x"] + hx * 80, c["y"] + hy * 80
-        if c["attente"] > 240 or parc_bloque(ax, ay, 17) or _libre_dans_place(ax, ay, 16):
-            _libre_demi_tour(c)                                          # route barrée, place piétonne ou bouchon : on fait demi-tour
-            continue
-        c["x"] += hx * c["v"] * f
-        c["y"] += hy * c["v"] * f
-        if c["axe"] == "v":
-            c["x"] += (c["pos_axe"] - 30 * hy - c["x"]) * 0.15
-        else:
-            c["y"] += (c["pos_axe"] + 30 * hx - c["y"]) * 0.15
+        if etat == "ligne":
+            if c["attente"] > 520:
+                _libre_demi_tour(c)
+                continue
+            hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+            ax, ay = c["x"] + hx * 80, c["y"] + hy * 80
+            if parc_bloque(ax, ay, 17):                                  # route barrée (bord du monde, obstacle)
+                c["v"] = 0.0
+                c["attente"] += f * 3
+                continue
+            nx, ny = c["x"] + hx * c["v"] * f, c["y"] + hy * c["v"] * f
+            if c["v"] > 0 and _libre_chevauche(c, nx, ny, c["ang"]):
+                c["v"] = 0.0
+                continue
+            c["x"], c["y"] = nx, ny
+            if c["axe"] == "v":
+                c["x"] += (c["pos_axe"] - 30 * hy - c["x"]) * 0.15
+            else:
+                c["y"] += (c["pos_axe"] + 30 * hx - c["y"]) * 0.15
+        elif etat in ("virage", "entree", "sortie"):
+            t = c["traj"]
+            phi = t["phi"] + c["v"] * f / t["R"]
+            u = _rot(t["u0"], t["sens"] * phi)
+            nx, ny, na = t["O"][0] + t["R"] * u[0], t["O"][1] + t["R"] * u[1], t["h0"] + t["sens"] * phi
+            if c["v"] > 0 and _libre_chevauche(c, nx, ny, na):
+                c["v"] = 0.0
+                continue
+            t["phi"] = phi
+            c["x"], c["y"], c["ang"] = nx, ny, na
+            if phi >= t["phi_max"]:
+                if etat == "entree":
+                    _libre_fin_entree(c)
+                else:
+                    _libre_fin_arc(c)
+        elif etat == "rond":
+            Cx, Cy = c["traj"]["C"]
+            dth = c["v"] * f / LIBRE_RR
+            th = c["th"] - dth
+            nx, ny, na = Cx + LIBRE_RR * math.cos(th), Cy + LIBRE_RR * math.sin(th), th - math.pi / 2
+            if c["v"] > 0 and _libre_chevauche(c, nx, ny, na):
+                c["v"] = 0.0
+                continue
+            c["th"], c["reste"] = th, c["reste"] - dth
+            c["x"], c["y"], c["ang"] = nx, ny, na
+            if c["reste"] <= 0:
+                _libre_debut_sortie(c)
 
 
-def _libre_conduire(c, f, gaz, volant):
-    """Voiture du joueur : gaz > 0 accélère, gaz < 0 freine puis recule ; volant -1 (gauche) à 1 (droite)."""
+# ---------- conduite du joueur : volant, pédales, vraie physique de voiture ----------
+def _libre_conduire(c, f, gaz, frein, volant):
+    """gaz et frein de 0 à 1 ; volant de -1 (gauche) à 1 (droite). Le braquage diminue avec la vitesse, comme une vraie voiture."""
     v = c["v"]
-    if gaz > 0.1:
-        v += 0.11 * gaz * f * (1.0 - max(0.0, v) / (LIBRE_VMAX + 0.8))
-    elif gaz < -0.1:
-        if v > 0.25:
-            v -= 0.34 * f
+    if frein > 0.25:
+        if v > 0.15:
+            v = max(0.0, v - 0.36 * frein * f)
+        elif LIBRE["t_ar"] > 28 or v < -0.05:                            # frein maintenu à l'arrêt : marche arrière
+            v = max(LIBRE_VMAX_ARR, v - 0.06 * frein * f)
         else:
-            v -= 0.07 * (-gaz) * f
+            v = 0.0
+            LIBRE["t_ar"] += f
     else:
-        v *= max(0.0, 1.0 - 0.014 * f)
+        LIBRE["t_ar"] = 0.0
+    if gaz > 0.08 and frein <= 0.25:
+        if v < 0:
+            v = min(0.0, v + 0.30 * f)                                   # on casse la marche arrière avant de repartir
+        else:
+            v += 0.105 * gaz * f * (1.0 - v / (LIBRE_VMAX + 0.8))
+    elif frein <= 0.25:
+        v *= max(0.0, 1.0 - 0.012 * f)                                   # frein moteur
+        if abs(v) < 0.02:
+            v = 0.0
     v = max(LIBRE_VMAX_ARR, min(LIBRE_VMAX, v))
     deja = _libre_voiture_touche_decor(c["x"], c["y"], c["ang"])         # déjà coincée : on laisse sortir
-    if abs(v) > 0.05 and abs(volant) > 0.05:
-        k = min(1.0, abs(v) / 2.2) * (1.0 - 0.45 * abs(v) / LIBRE_VMAX)
-        na = c["ang"] + volant * 0.052 * f * k * (1 if v > 0 else -1)
+    if abs(v) > 0.05 and abs(volant) > 0.01:
+        braquage = volant * 0.62 / (1.0 + (abs(v) / 3.6) ** 2)           # plus on roule vite, moins les roues tournent
+        na = c["ang"] + v * f * math.tan(braquage) / 46.0
         if deja or not _libre_voiture_touche_decor(c["x"], c["y"], na):
             c["ang"] = na
     dx, dy = math.cos(c["ang"]) * v * f, math.sin(c["ang"]) * v * f
@@ -2166,6 +2518,37 @@ def _libre_conduire(c, f, gaz, volant):
     c["v"] = v
 
 
+def _libre_commandes_conduite(f):
+    """Lit volant (doigt sur le volant, clavier ou manette) et pédales ; retourne (gaz, frein, volant)."""
+    cible = LIBRE["volant_cible"]
+    touche_volant = False
+    if joystick_actif:
+        vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
+        if math.hypot(vx, vy) > 18:
+            a = _libre_norm(math.atan2(vy, vx) + math.pi / 2)            # 0 = volant droit, vers le haut
+            cible = max(-1.0, min(1.0, a / LIBRE_VOLANT_MAX))
+        touche_volant = True
+    im = _in_deplacement()
+    gaz_t = frein_t = 0.0
+    if im is not None:
+        cible = im[0]
+        gaz_t, frein_t = max(0.0, -im[1]), max(0.0, im[1])
+        touche_volant = True
+    if not touche_volant:
+        cible = 0.0                                                      # on lâche le volant : il se remet droit
+    LIBRE["volant_cible"] = cible
+    LIBRE["volant"] += (cible - LIBRE["volant"]) * min(1.0, (0.5 if touche_volant else 0.10) * f)
+    frein_r, gaz_r = _libre_pedales()
+    pts = list(LIBRE["doigts"].values()) + ([LIBRE["souris"]] if LIBRE["souris"] is not None else [])
+    if any(gaz_r.inflate(30, 30).collidepoint(p) for p in pts):
+        gaz_t = 1.0
+    if any(frein_r.inflate(30, 30).collidepoint(p) for p in pts):
+        frein_t = 1.0
+    LIBRE["gaz"] += (gaz_t - LIBRE["gaz"]) * min(1.0, 0.22 * f)
+    LIBRE["frein"] += (frein_t - LIBRE["frein"]) * min(1.0, 0.45 * f)
+    return LIBRE["gaz"], LIBRE["frein"], LIBRE["volant"]
+
+
 def _libre_cible(px, py):
     """Ce qu'on peut faire d'ici : (distance, 'voiture' ou 'pnj', objet) pour l'élément le plus proche, ou None."""
     best = None
@@ -2183,19 +2566,20 @@ def _libre_cible(px, py):
 
 
 def _libre_entrer(c):
-    if c["mode"] == "trafic":                                            # le conducteur descend et s'éloigne
+    if c["mode"] == "trafic":                                            # le conducteur descend et s'éloigne tranquillement
         ca, sa = math.cos(c["ang"]), math.sin(c["ang"])
         for cote in (1, -1):
             x, y = c["x"] - sa * cote * 46, c["y"] + ca * cote * 46
             if not parc_bloque(x, y, 10):
-                p = _libre_nouveau_passant(x, y, math.atan2(ca * cote, -sa * cote), "libre")
-                p["fuite"] = 70.0
+                p = _libre_nouveau_passant(x, y, math.atan2(ca * cote, -sa * cote), "promeneur")
+                p["ecart"] = 40.0
                 LIBRE["passants"].append(p)
                 break
-    c["mode"], c["demi"], c["axe"] = "joueur", None, None
-    LIBRE["voit"] = c
-    LIBRE["dial"] = None
-    _libre_message("EN VOITURE !  JOYSTICK : HAUT = ACCÉLÉRER, BAS = FREINER", 4200)
+    c["mode"], c["etat"], c["demi"], c["traj"] = "joueur", "ligne", None, None
+    c["axe"], c["abandon"] = None, False
+    LIBRE["voit"], LIBRE["dial"] = c, None
+    LIBRE["volant"] = LIBRE["volant_cible"] = LIBRE["gaz"] = LIBRE["frein"] = LIBRE["t_ar"] = 0.0
+    _libre_message("EN VOITURE !  VOLANT À GAUCHE, PÉDALES À DROITE", 4200)
 
 
 def _libre_sortir():
@@ -2211,36 +2595,42 @@ def _libre_sortir():
         if not parc_bloque(x, y, 14) and not _libre_bloque_pieton(x, y, 14):
             PARC["x"], PARC["y"] = x, y
             PARC["face"] = 1 if -sa * cote >= 0 else 0
-            c["mode"] = "gare"
+            c["mode"], c["abandon"] = "gare", True
             LIBRE["voit"] = None
             return
     x, y = c["x"] - ca * 68, c["y"] - sa * 68
     if not parc_bloque(x, y, 14) and not _libre_bloque_pieton(x, y, 14):
         PARC["x"], PARC["y"] = x, y
-        c["mode"] = "gare"
+        c["mode"], c["abandon"] = "gare", True
         LIBRE["voit"] = None
         return
     _libre_message("PAS DE PLACE POUR DESCENDRE")
 
 
-# ---------- passants ----------
+# ---------- passants : marche naturelle, pauses, promenades ----------
 def _libre_nouveau_passant(x, y, ang, kind, axe=None, pos_axe=0.0, off=0.0, cx=0.0, cy=0.0):
     LIBRE["nid"] += 1
-    return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "kind": kind, "axe": axe, "pos_axe": pos_axe, "off": off,
-            "cx": cx, "cy": cy, "v": random.uniform(0.8, 1.25), "pause": 0.0, "fuite": 0.0,
-            "coul": random.randrange(len(_LIBRE_VETES)), "phase": random.uniform(0, 6.28)}
+    return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "ang_cible": ang, "kind": kind, "axe": axe,
+            "pos_axe": pos_axe, "off": off, "cx": cx, "cy": cy, "v": random.uniform(0.42, 0.66), "pause": 0.0, "ecart": 0.0,
+            "coul": random.randrange(len(_LIBRE_VETES)), "acc": random.choice((0, 0, 1, 2)), "phase": random.uniform(0, 6.28),
+            "regard0": random.uniform(-0.5, 0.5), "but": None}
 
 
 def _libre_spawn_passant(px, py, dm):
-    if random.random() < 0.3:                                            # certains se promènent autour des fontaines
-        pls = _libre_places_proches(px, py, dm + 450 + 330)
-        if pls:
-            cx_, cy_ = random.choice(pls)
-            a, r = random.uniform(0, 6.283), random.uniform(140, 290)
-            x, y = cx_ + math.cos(a) * r, cy_ + math.sin(a) * r
-            if dm <= math.hypot(x - px, y - py) <= dm + 450 and not parc_bloque(x, y, 10):
-                LIBRE["passants"].append(_libre_nouveau_passant(x, y, random.uniform(0, 6.283), "badaud", cx=cx_, cy=cy_))
+    n_trot = sum(1 for p in LIBRE["passants"] if p["kind"] == "trottoir")
+    n_prom = sum(1 for p in LIBRE["passants"] if p["kind"] != "trottoir")
+    if n_prom < LIBRE_CAP_PROMENEURS and random.random() < 0.55:        # promeneurs : dans les parcs, les bois, au bord de l'eau
+        for _ in range(6):
+            a, r = random.uniform(0, 6.283), random.uniform(dm, dm + 450)
+            x, y = px + math.cos(a) * r, py + math.sin(a) * r
+            if not (100 < x < PARC_MONDE - 100 and 100 < y < PARC_MONDE - 100):
+                continue
+            if _parc_biome(int(x // PARC_CH), int(y // PARC_CH)) in (0, 1, 3) and not parc_bloque(x, y, 10) and not _libre_sur_route(x, y, 20):
+                LIBRE["passants"].append(_libre_nouveau_passant(x, y, random.uniform(0, 6.283), "promeneur"))
                 return
+        return
+    if n_trot >= LIBRE_CAP_TROTTOIR:
+        return
     p = _libre_point_route(px, py, dm, dm + 450)
     if p is None:
         return
@@ -2251,59 +2641,100 @@ def _libre_spawn_passant(px, py, dm):
         x, ang = a + off, (math.pi / 2 if s > 0 else -math.pi / 2)
     else:
         y, ang = a + off, (0.0 if s > 0 else math.pi)
-    if not parc_bloque(x, y, 10):
+    if not parc_bloque(x, y, 10) and not _libre_dans_place(x, y, 0):
         LIBRE["passants"].append(_libre_nouveau_passant(x, y, ang, "trottoir", axe=o, pos_axe=a, off=off))
 
 
+def _libre_choisir_but(p):
+    """Un but de promenade à 100-280 px, en évitant les obstacles ; retourne False si rien de libre."""
+    for _ in range(6):
+        a, d = random.uniform(0, 6.283), random.uniform(100, 280)
+        x, y = p["x"] + math.cos(a) * d, p["y"] + math.sin(a) * d
+        if parc_bloque(x, y, 10) or _libre_sur_route(x, y, 20):
+            continue
+        ok = True
+        for k in range(1, 5):                                            # le chemin doit être dégagé
+            if parc_bloque(p["x"] + (x - p["x"]) * k / 5.0, p["y"] + (y - p["y"]) * k / 5.0, 9):
+                ok = False
+                break
+        if ok:
+            p["but"] = (x, y)
+            return True
+    p["but"] = None
+    return False
+
+
 def _libre_maj_passant(p, f, cars):
-    if p["fuite"] <= 0:                                                  # une voiture rapide arrive : on s'écarte
+    # une voiture rapide passe tout près : on s'écarte d'un pas vif, sans paniquer
+    if p["ecart"] <= 0:
         for c in cars:
-            if abs(c["v"]) < 2.0:
+            if abs(c["v"]) < 2.4:
                 continue
             dx, dy = p["x"] - c["x"], p["y"] - c["y"]
-            if dx * dx + dy * dy < 120 * 120:
-                p["ang"], p["fuite"], p["pause"] = math.atan2(dy, dx) + random.uniform(-0.6, 0.6), 45.0, 0.0
+            if dx * dx + dy * dy < 85 * 85:
+                p["ecart"], p["pause"] = 28.0, 0.0
+                p["ang_cible"] = math.atan2(dy, dx) + random.uniform(-0.5, 0.5)
                 break
     vit = 0.0
-    if p["fuite"] > 0:
-        p["fuite"] -= f
-        vit = 2.7
-        if p["fuite"] <= 0 and p["kind"] == "trottoir":
-            if p["axe"] == "v":
-                p["ang"] = math.pi / 2 if math.sin(p["ang"]) >= 0 else -math.pi / 2
+    if p["ecart"] > 0:
+        p["ecart"] -= f
+        vit = 1.3
+        p["ang"] = _libre_vers(p["ang"], p["ang_cible"], 0.25 * f)
+        if p["ecart"] <= 0:
+            if p["kind"] == "trottoir":
+                if p["axe"] == "v":
+                    p["ang_cible"] = math.pi / 2 if math.sin(p["ang"]) >= 0 else -math.pi / 2
+                else:
+                    p["ang_cible"] = 0.0 if math.cos(p["ang"]) >= 0 else math.pi
             else:
-                p["ang"] = 0.0 if math.cos(p["ang"]) >= 0 else math.pi
+                p["but"] = None
     elif p["pause"] > 0:
-        p["pause"] -= f
+        p["pause"] -= f                                                  # il s'arrête : regarde autour de lui
     else:
         vit = p["v"]
-        if random.random() < 0.0025 * f:
-            p["pause"] = random.uniform(80, 240)
-        if p["kind"] == "badaud":
-            p["ang"] += random.uniform(-0.06, 0.06) * f
-            ddx, ddy = p["x"] - p["cx"], p["y"] - p["cy"]
-            d = math.hypot(ddx, ddy)
-            if d > 310:
-                p["ang"] = math.atan2(-ddy, -ddx) + random.uniform(-0.5, 0.5)
-            elif d < 125:
-                p["ang"] = math.atan2(ddy, ddx) + random.uniform(-0.5, 0.5)
-        elif p["kind"] == "libre":
-            p["ang"] += random.uniform(-0.05, 0.05) * f
-        elif p["axe"] == "v":
-            p["x"] += (p["pos_axe"] + p["off"] - p["x"]) * 0.02 * f
-        else:
-            p["y"] += (p["pos_axe"] + p["off"] - p["y"]) * 0.02 * f
+        if random.random() < 0.0011 * f:
+            p["pause"] = random.uniform(120, 420)
+        if p["kind"] == "trottoir":
+            if p["axe"] == "v":
+                p["x"] += (p["pos_axe"] + p["off"] - p["x"]) * 0.02 * f
+            else:
+                p["y"] += (p["pos_axe"] + p["off"] - p["y"]) * 0.02 * f
+        else:                                                            # promeneur : va d'un but à l'autre
+            if p["but"] is None and not _libre_choisir_but(p):
+                p["pause"] = random.uniform(60, 160)
+            if p["but"] is not None:
+                bx, by = p["but"]
+                if math.hypot(bx - p["x"], by - p["y"]) < 14:
+                    p["but"] = None
+                    p["pause"] = random.uniform(150, 480)               # arrivé : il admire le paysage
+                else:
+                    p["ang_cible"] = math.atan2(by - p["y"], bx - p["x"])
+        p["ang"] = _libre_vers(p["ang"], p["ang_cible"], 0.07 * f)
     if vit > 0:
         nx, ny = p["x"] + math.cos(p["ang"]) * vit * f, p["y"] + math.sin(p["ang"]) * vit * f
-        if not parc_bloque(nx, ny, 9):
+        if not parc_bloque(nx, ny, 9) and not _libre_bloque_pieton(nx, ny, 8):
             p["x"], p["y"] = nx, ny
-        elif not parc_bloque(nx, p["y"], 9):
-            p["x"] = nx
-        elif not parc_bloque(p["x"], ny, 9):
-            p["y"] = ny
-        else:
-            p["ang"] += math.pi + random.uniform(-0.5, 0.5)
-        p["phase"] += 0.22 * vit * f
+        else:                                                            # obstacle : il se détourne en douceur
+            p["ang_cible"] = p["ang"] + (math.pi if p["kind"] == "trottoir" else random.choice((-1, 1)) * (1.2 + random.random()))
+            p["but"] = None
+            p["pause"] = random.uniform(0, 40)
+        p["phase"] += 0.34 * vit * f
+
+
+def _libre_separer_passants():
+    """Les passants ne se marchent pas dessus."""
+    ps = LIBRE["passants"]
+    for a in range(len(ps)):
+        for b in range(a + 1, len(ps)):
+            dx, dy = ps[b]["x"] - ps[a]["x"], ps[b]["y"] - ps[a]["y"]
+            d2 = dx * dx + dy * dy
+            if d2 < 14 * 14 and d2 > 0.01:
+                d = math.sqrt(d2)
+                k = (14 - d) * 0.25 / d
+                ps[a]["x"] -= dx * k
+                ps[a]["y"] -= dy * k
+                ps[b]["x"] += dx * k
+                ps[b]["y"] += dy * k
 
 
 def _libre_maj_monde(f, px, py):
@@ -2317,13 +2748,16 @@ def _libre_maj_monde(f, px, py):
             _libre_spawn_trafic(px, py, dm)
         if random.random() < 0.5 and sum(1 for c in cars if c["mode"] == "gare") < LIBRE_CAP_GARES:
             _libre_spawn_gare(px, py, dm)
-        if len(LIBRE["passants"]) < LIBRE_CAP_PASSANTS:
+        if len(LIBRE["passants"]) < LIBRE_CAP_TROTTOIR + LIBRE_CAP_PROMENEURS:
             _libre_spawn_passant(px, py, dm)
     for c in list(cars):                                                 # ce qui est loin disparaît
         if c["mode"] == "joueur":
             continue
+        d = math.hypot(c["x"] - px, c["y"] - py)
         lim = min(2300.0, dm + (900 if c["mode"] == "trafic" else 1300))
-        if math.hypot(c["x"] - px, c["y"] - py) > lim:
+        if c["abandon"] and _libre_sur_route(c["x"], c["y"], 20):        # une voiture laissée sur la route finit par être enlevée
+            lim = dm + 40
+        if d > lim or c.get("mort") or (c["mode"] == "trafic" and c["attente"] > 1500 and d > dm):
             cars.remove(c)
     for p in list(LIBRE["passants"]):
         if math.hypot(p["x"] - px, p["y"] - py) > min(2300.0, dm + 700):
@@ -2331,25 +2765,80 @@ def _libre_maj_monde(f, px, py):
     _libre_maj_voitures(f, px, py)
     for p in LIBRE["passants"]:
         _libre_maj_passant(p, f, cars)
+    _libre_separer_passants()
+
+
+# ---------- caméra : en voiture, l'écran reste fixe et ne glisse que quand la voiture approche du bord ----------
+def _libre_camera(voit, f):
+    px, py = PARC["x"], PARC["y"]
+    cam = LIBRE["cam"]
+    if cam is None:
+        cam = LIBRE["cam"] = {"x": px, "y": py, "pan": None}
+    if voit is None:                                                     # à pied : la caméra rejoint le joueur et reste sur lui
+        dx, dy = px - cam["x"], py - cam["y"]
+        if math.hypot(dx, dy) < 3:
+            cam["x"], cam["y"] = px, py
+        else:
+            k = min(1.0, 0.16 * f)
+            cam["x"] += dx * k
+            cam["y"] += dy * k
+        cam["pan"] = None
+        return cam["x"], cam["y"]
+    sx, sy = voit["x"] - cam["x"], voit["y"] - cam["y"]
+    if cam["pan"] is None and (abs(sx) > LARGEUR * 0.5 - 150 or abs(sy) > HAUTEUR * 0.5 - 110):
+        tx, ty = voit["x"] + math.cos(voit["ang"]) * 260, voit["y"] + math.sin(voit["ang"]) * 260   # on recentre un peu devant la voiture
+        cam["pan"] = {"t": 0.0, "x0": cam["x"], "y0": cam["y"], "x1": tx, "y1": ty}
+    if cam["pan"] is not None:
+        p = cam["pan"]
+        p["t"] += f
+        k = min(1.0, p["t"] / 50.0)
+        e = k * k * (3 - 2 * k)
+        cam["x"], cam["y"] = p["x0"] + (p["x1"] - p["x0"]) * e, p["y0"] + (p["y1"] - p["y0"]) * e
+        if k >= 1.0:
+            cam["pan"] = None
+    sx, sy = voit["x"] - cam["x"], voit["y"] - cam["y"]                  # sécurité : la voiture ne sort jamais de l'écran
+    lx, ly = LARGEUR * 0.5 - 60, HAUTEUR * 0.5 - 60
+    if abs(sx) > lx:
+        cam["x"] += sx - math.copysign(lx, sx)
+    if abs(sy) > ly:
+        cam["y"] += sy - math.copysign(ly, sy)
+    return cam["x"], cam["y"]
 
 
 # ---------- dessin ----------
-def _libre_dessiner_pieton(sx, sy, ang, coul, phase, marche, pnj=False):
+def _libre_dessiner_pieton(sx, sy, ang, coul, phase, marche, pnj=False, pose="debout", acc=0, regard=0.0):
     veste, cheveux = _LIBRE_VETES[coul % len(_LIBRE_VETES)]
     hx, hy = math.cos(ang), math.sin(ang)
     qx, qy = -hy, hx
     k = 1.25 if pnj else 1.0
     pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 10, sy + 2, 20, 9))
-    sw = math.sin(phase) * 4 if marche else 0.0
-    for sg in (1, -1):
-        pygame.draw.circle(ecran, (24, 26, 40), (int(sx + hx * sw * sg + qx * 3 * sg), int(sy + hy * sw * sg + qy * 3 * sg)), 3)
-    a = (int(sx - qx * 7 * k), int(sy - qy * 7 * k))
-    b = (int(sx + qx * 7 * k), int(sy + qy * 7 * k))
-    pygame.draw.line(ecran, veste, a, b, int(8 * k))
-    pygame.draw.circle(ecran, veste, a, int(4 * k))
-    pygame.draw.circle(ecran, veste, b, int(4 * k))
-    pygame.draw.circle(ecran, cheveux, (int(sx), int(sy)), int(5 * k) + 1)
-    pygame.draw.circle(ecran, (232, 190, 160), (int(sx + hx * 2), int(sy + hy * 2)), 3)
+    if pose == "assis":                                                  # assis : jambes pliées vers l'avant, dos au banc
+        for sg in (1, -1):
+            gx, gy = sx + qx * 4 * sg, sy + qy * 4 * sg
+            pygame.draw.line(ecran, (28, 30, 46), (int(gx + hx * 2), int(gy + hy * 2)), (int(gx + hx * 12), int(gy + hy * 12)), 5)
+            pygame.draw.circle(ecran, (20, 22, 34), (int(gx + hx * 14), int(gy + hy * 14)), 3)
+        a = (int(sx - qx * 6 - hx), int(sy - qy * 6 - hy))
+        b = (int(sx + qx * 6 - hx), int(sy + qy * 6 - hy))
+        pygame.draw.line(ecran, veste, a, b, 8)
+        pygame.draw.circle(ecran, veste, a, 4)
+        pygame.draw.circle(ecran, veste, b, 4)
+    else:
+        sw = math.sin(phase) * 4 if marche else 0.0
+        for sg in (1, -1):                                               # pieds
+            pygame.draw.circle(ecran, (24, 26, 40), (int(sx + hx * sw * sg + qx * 3 * sg), int(sy + hy * sw * sg + qy * 3 * sg)), 3)
+        a = (int(sx - qx * 7 * k), int(sy - qy * 7 * k))
+        b = (int(sx + qx * 7 * k), int(sy + qy * 7 * k))
+        pygame.draw.line(ecran, veste, a, b, int(8 * k))
+        pygame.draw.circle(ecran, veste, a, int(4 * k))
+        pygame.draw.circle(ecran, veste, b, int(4 * k))
+        if marche:                                                       # les bras se balancent en sens contraire des jambes
+            pygame.draw.circle(ecran, (232, 190, 160), (int(a[0] - hx * sw * 0.7), int(a[1] - hy * sw * 0.7)), 2)
+            pygame.draw.circle(ecran, (232, 190, 160), (int(b[0] + hx * sw * 0.7), int(b[1] + hy * sw * 0.7)), 2)
+    if acc == 1:                                                         # sac à dos
+        pygame.draw.circle(ecran, (40, 44, 64), (int(sx - hx * 6), int(sy - hy * 6)), 5)
+    pygame.draw.circle(ecran, cheveux, (int(sx), int(sy)), int(5 * k) + (2 if acc == 2 else 1))
+    fa = ang + regard
+    pygame.draw.circle(ecran, (232, 190, 160), (int(sx + math.cos(fa) * 2), int(sy + math.sin(fa) * 2)), 3)
 
 
 def _libre_wrap(texte, police, largeur):
@@ -2395,6 +2884,41 @@ def _libre_bouton_action(cx, cy, r, couleur, dessin, label):
     ecran.blit(t, (cx - t.get_width() // 2, cy + r + 8))
 
 
+def _libre_dessiner_volant(cx, cy, r, angle):
+    """Vrai volant à l'écran : il tourne avec le doigt, trois branches, repère rouge en haut."""
+    col = CYAN_NEON
+    dessiner_halo(cx, cy, r + 28, col, 0.3, 2)
+    pygame.draw.circle(ecran, (8, 10, 20), (cx, cy), r + 8)
+    pygame.draw.circle(ecran, (34, 38, 58), (cx, cy), r, 15)
+    pygame.draw.circle(ecran, col, (cx, cy), r + 7, 3)
+    pygame.draw.circle(ecran, eclaircir(col, 0.3), (cx, cy), r - 15, 2)
+    for da in (0.0, math.pi / 2, math.pi):                               # branches : droite, bas, gauche
+        a = angle + da
+        pygame.draw.line(ecran, (60, 66, 96), (cx, cy), (int(cx + math.cos(a) * (r - 14)), int(cy + math.sin(a) * (r - 14))), 11)
+        pygame.draw.line(ecran, col, (cx, cy), (int(cx + math.cos(a) * (r - 14)), int(cy + math.sin(a) * (r - 14))), 2)
+    pygame.draw.circle(ecran, (20, 24, 40), (cx, cy), 20)
+    pygame.draw.circle(ecran, col, (cx, cy), 20, 3)
+    mx, my = cx + math.sin(angle) * (r - 7), cy - math.cos(angle) * (r - 7)
+    pygame.draw.circle(ecran, ROUGE_ALERTE, (int(mx), int(my)), 6)      # repère du haut du volant
+
+
+def _libre_dessiner_pedale(rect, couleur, enfoncee, label, fleche):
+    r = rect.copy()
+    if enfoncee:
+        r.y += 6
+        r.height -= 6
+    dessiner_halo(r.centerx, r.centery, max(r.width, r.height) // 2 + 20, couleur, 0.5 if enfoncee else 0.2, 2)
+    pygame.draw.rect(ecran, (14, 16, 30), r, border_radius=14)
+    pygame.draw.rect(ecran, couleur, r, 4 if enfoncee else 2, border_radius=14)
+    for k in range(1, 6):                                                # stries antidérapantes
+        y = r.y + 16 + k * (r.height - 40) // 6
+        pygame.draw.line(ecran, eclaircir(couleur, 0.15) if enfoncee else (52, 58, 86), (r.x + 14, y), (r.right - 14, y), 3)
+    if fleche:
+        pygame.draw.polygon(ecran, couleur, [(r.centerx, r.y + 12), (r.centerx - 12, r.y + 30), (r.centerx + 12, r.y + 30)])
+    t = rendu_texte(police_petite, label, True, couleur)
+    ecran.blit(t, (r.centerx - t.get_width() // 2, r.bottom - 28))
+
+
 def jouer_libre():
     """Parc libre : on se promène, on explore, on parle aux PNJ, on ouvre une voiture et on conduit."""
     f = min(2.5, max(0.4, clock.get_time() / 16.667))
@@ -2405,8 +2929,8 @@ def jouer_libre():
         parc_liberer()
         lancer_transition(("etat", ETAT_MENU))
         return
-    BX, BY, BR = LARGEUR - 130, HAUTEUR - 150, 56
     voit = LIBRE["voit"]
+    BX, BY, BR = LARGEUR - 130, (HAUTEUR - 380 if voit is not None else HAUTEUR - 150), 56
     cible = _libre_cible(PARC["x"], PARC["y"]) if voit is None else None
     # ----- action : ouvrir / descendre / parler
     agir = bool(clic_detecte and math.hypot(clic_x - BX, clic_y - BY) <= BR + 16)
@@ -2430,19 +2954,9 @@ def jouer_libre():
         voit = LIBRE["voit"]
     # ----- déplacement
     if voit is not None:
-        gx = gy = 0.0
-        if joystick_actif:
-            vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
-            dist = math.hypot(vx, vy)
-            if dist > CTRL["dz"]:
-                k = min(1.0, dist / JOY_RAYON_SOCLE)
-                gx, gy = vx / dist * k, vy / dist * k
-        im = _in_deplacement()
-        if im is not None:
-            gx, gy = im
-        _libre_conduire(voit, f, -gy, gx)
+        gaz, frein, volant = _libre_commandes_conduite(f)
+        _libre_conduire(voit, f, gaz, frein, volant)
         PARC["x"], PARC["y"] = voit["x"], voit["y"]
-        tx, ty = math.cos(voit["ang"]) * voit["v"] * 18, math.sin(voit["ang"]) * voit["v"] * 18
     else:
         dx = dy = 0.0
         vit = joueur_vitesse * _facteur_vitesse() * f
@@ -2466,11 +2980,9 @@ def jouer_libre():
             PARC["x"] += dx
         if dy != 0 and not parc_bloque(PARC["x"], PARC["y"] + dy) and not _libre_bloque_pieton(PARC["x"], PARC["y"] + dy):
             PARC["y"] += dy
-        tx = ty = 0.0
-    LIBRE["cam_dx"] += (tx - LIBRE["cam_dx"]) * min(1.0, 0.07 * f)
-    LIBRE["cam_dy"] += (ty - LIBRE["cam_dy"]) * min(1.0, 0.07 * f)
-    cam_x = int(min(max(PARC["x"] + LIBRE["cam_dx"] - LARGEUR // 2, 0), PARC_MONDE - LARGEUR))
-    cam_y = int(min(max(PARC["y"] + LIBRE["cam_dy"] - HAUTEUR // 2, 0), PARC_MONDE - HAUTEUR))
+    cam_cx, cam_cy = _libre_camera(voit, f)
+    cam_x = int(min(max(cam_cx - LARGEUR // 2, 0), PARC_MONDE - LARGEUR))
+    cam_y = int(min(max(cam_cy - HAUTEUR // 2, 0), PARC_MONDE - HAUTEUR))
     _parc_gerer(cam_x, cam_y, False, 400 if voit is not None else 320)
     _parc_decouvrir(PARC["x"], PARC["y"])
     _libre_gerer_zones(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))
@@ -2502,6 +3014,13 @@ def jouer_libre():
             pts = [(sx + math.cos(rot + k * math.pi / 2) * r, sy + math.sin(rot + k * math.pi / 2) * r) for k in range(4)]
             pygame.draw.polygon(ecran, coul, pts)
             pygame.draw.polygon(ecran, BLANC_NEON, pts, 2)
+    # ----- gens assis, debout, qui discutent ou admirent le paysage
+    for liste in LIBRE["figs"].values():
+        for g in liste:
+            sx, sy = int(g["x"] - cam_x), int(g["y"] - cam_y)
+            if -30 < sx < LARGEUR + 30 and -30 < sy < HAUTEUR + 30:
+                regard = g["regard0"] + 0.35 * math.sin(t_ms / 900.0 + g["phase"])
+                _libre_dessiner_pieton(sx, sy, g["ang"], g["coul"], 0.0, False, False, g["pose"], g["acc"], regard)
     # ----- voitures
     visibles = []
     for c in LIBRE["voitures"]:
@@ -2515,14 +3034,16 @@ def jouer_libre():
     for p in LIBRE["passants"]:
         sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
         if -30 < sx < LARGEUR + 30 and -30 < sy < HAUTEUR + 30:
-            _libre_dessiner_pieton(sx, sy, p["ang"], p["coul"], p["phase"], p["pause"] <= 0)
+            immobile = p["pause"] > 0 and p["ecart"] <= 0
+            regard = (p["regard0"] + 0.6 * math.sin(t_ms / 700.0 + p["phase"])) if immobile else 0.0
+            _libre_dessiner_pieton(sx, sy, p["ang"], p["coul"], p["phase"], not immobile, False, "debout", p["acc"], regard)
     for k, p in LIBRE["pnj"].items():
         sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
         if not (-60 < sx < LARGEUR + 60 and -80 < sy < HAUTEUR + 60):
             continue
         d = math.hypot(p["x"] - PARC["x"], p["y"] - PARC["y"])
         if d < 220:                                                      # le PNJ se tourne vers le joueur
-            p["ang"] = math.atan2(PARC["y"] - p["y"], PARC["x"] - p["x"])
+            p["ang"] = _libre_vers(p["ang"], math.atan2(PARC["y"] - p["y"], PARC["x"] - p["x"]), 0.08)
         nom, vest, _l = _LIBRE_PNJ[p["idx"]]
         _libre_dessiner_pieton(sx, sy, p["ang"], vest, 0.0, False, True)
         bob = int(3 * math.sin(t_ms / 260.0 + k[0]))
@@ -2532,8 +3053,8 @@ def jouer_libre():
             tn = rendu_texte(police_petite, nom, True, BLANC_NEON)
             ecran.blit(tn, (sx - tn.get_width() // 2, sy - 52))
     # ----- le joueur à pied
-    jsx, jsy = int(PARC["x"] - cam_x), int(PARC["y"] - cam_y)
     if voit is None:
+        jsx, jsy = int(PARC["x"] - cam_x), int(PARC["y"] - cam_y)
         pygame.draw.ellipse(ecran, (2, 4, 12), (jsx - 18, jsy + 8, 36, 14))
         if MODE_GRAPHIQUE == "REALISTE":
             img = img_joueur_droite if PARC["face"] else img_joueur_gauche
@@ -2581,22 +3102,28 @@ def jouer_libre():
     n_c = sum(1 for k in LIBRE["trouves"] if k[0] == "c")
     th = rendu_texte(police_petite, "PUCES : %d    CLÉS NÉON : %d" % (n_p, n_c), True, CYAN_NEON)
     ecran.blit(th, (mx0, 24 + _PC_MINI + 8))
-    # ----- commandes : joystick, pause, bouton d'action
-    ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
-    pygame.draw.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
-    pygame.draw.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
-    pygame.draw.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
+    # ----- commandes : joystick à pied ; volant et pédales en voiture
     bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
     if voit is not None:
+        _libre_dessiner_volant(JOY_CENTRE_X, JOY_CENTRE_Y, JOY_RAYON_SOCLE - 5, LIBRE["volant"] * LIBRE_VOLANT_MAX)
+        frein_r, gaz_r = _libre_pedales()
+        _libre_dessiner_pedale(frein_r, ROUGE_ALERTE, LIBRE["frein"] > 0.3, "FREIN", False)
+        _libre_dessiner_pedale(gaz_r, VERT_FLUO, LIBRE["gaz"] > 0.3, "GAZ", True)
         _libre_bouton_action(BX, BY, BR, ORANGE_MEC, lambda x, y, c: _ico_portiere(x, y, c, True), "SORTIR")
         kmh = int(abs(voit["v"]) * 60 / LIBRE_PX_M * 3.6)
-        tv = rendu_texte(police_bouton, "%d KM/H" % kmh, True, CYAN_NEON if voit["v"] >= 0 else ORANGE_MEC)
+        marche = "R" if (voit["v"] < -0.05 or LIBRE["t_ar"] > 28) else "D"
+        tv = rendu_texte(police_bouton, "%s   %d KM/H" % (marche, kmh), True, ORANGE_MEC if marche == "R" else CYAN_NEON)
         ecran.blit(tv, (LARGEUR // 2 - tv.get_width() // 2, HAUTEUR - 82))
-    elif cible is not None:
-        if cible[1] == "voiture":
-            _libre_bouton_action(BX, BY, BR, VERT_FLUO, lambda x, y, c: _ico_portiere(x, y, c), "OUVRIR")
-        else:
-            _libre_bouton_action(BX, BY, BR, JAUNE_CYBER, _ico_parler, "PARLER")
+    else:
+        ecran.blit(SURF_SOCLE_JOY, (JOY_CENTRE_X - JOY_RAYON_SOCLE - 6, JOY_CENTRE_Y - JOY_RAYON_SOCLE - 6))
+        pygame.draw.circle(ecran, VERT_FLUO, (JOY_CENTRE_X, JOY_CENTRE_Y), JOY_RAYON_SOCLE, 4)
+        pygame.draw.circle(ecran, (0, 120, 190), (int(manette_x), int(manette_y)), JOY_RAYON_MANETTE)
+        pygame.draw.circle(ecran, CYAN_NEON, (int(manette_x), int(manette_y)), max(2, JOY_RAYON_MANETTE - 4))
+        if cible is not None:
+            if cible[1] == "voiture":
+                _libre_bouton_action(BX, BY, BR, VERT_FLUO, lambda x, y, c: _ico_portiere(x, y, c), "OUVRIR")
+            else:
+                _libre_bouton_action(BX, BY, BR, JAUNE_CYBER, _ico_parler, "PARLER")
     # ----- message
     if LIBRE["msg"] and t_ms < LIBRE["msg_t"]:
         tm = rendu_texte(police_jeu, LIBRE["msg"], True, BLANC_NEON)
@@ -14649,6 +15176,8 @@ async def main():
                 arene_evenement(event)
             elif etat_actuel == ETAT_PARC and SANTA["actif"]:
                 santa_evenement(event)
+            elif etat_actuel == ETAT_PARC:
+                libre_evenement(event)
             if event.type == pygame.FINGERDOWN:
                 IN["src"] = "touch"
                 IN["t_doigt"] = pygame.time.get_ticks()
