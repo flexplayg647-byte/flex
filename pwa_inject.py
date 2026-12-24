@@ -24,7 +24,8 @@ window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault()
 """
 PIED = """
 <script>
-if ("serviceWorker" in navigator) {
+/* TEST : ?nosw dans l'adresse = ne pas installer le service worker */
+if ("serviceWorker" in navigator && location.search.indexOf("nosw") < 0) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("sw.js").catch(function () {});
   });
