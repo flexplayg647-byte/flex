@@ -1706,7 +1706,11 @@ LIBRE_VOLANT_MAX = 2.0                              # le volant tourne de 115° 
 LIBRE = {"seed": 1, "trouves": set(), "voitures": [], "passants": [], "pnj": {}, "caches": {}, "zones": set(), "defs": {},
          "figs": {}, "voit": None, "msg": "", "msg_t": 0, "dial": None, "t": 0.0, "nid": 0, "cam": None,
          "e_prev": False, "act_t": -1000, "fx": [], "t_spawn": 0.0, "doigts": {}, "souris": None,
-         "volant": 0.0, "volant_cible": 0.0, "gaz": 0.0, "frein": 0.0, "t_ar": 0.0}
+         "volant": 0.0, "volant_cible": 0.0, "gaz": 0.0, "frein": 0.0, "t_ar": 0.0,
+         "totaux": {"p": 0, "c": 0}, "semaine": 0, "lieux": {}, "defs_l": {}, "file_msg": [], "hud_defis": [], "t_hud": 0.0, "t_sem": 0.0,
+         "vue_delta": 0.0, "vue_d": 0.0, "tuiles_s": {}, "off": None, "off_q": 0, "ech_i": 2, "t_ech": 60, "bon_fps": 0, "budget_tuiles": 2,
+         "buf": None}
+LIBRE_ECHELLES = ((0.4, False), (0.5, False), (0.5, True), (0.6, True), (0.75, True))   # (résolution, lissage) du terrain quand la caméra tourne : baisse toute seule si le jeu ralentit
 
 # (couleur de la carrosserie, couleur néon sous la voiture)
 _LIBRE_COUL = [((190, 40, 120), (0, 230, 255)), ((30, 110, 170), (255, 40, 200)), ((104, 110, 132), (0, 230, 255)),
@@ -1735,19 +1739,39 @@ def _libre_chemin():
     return os.path.join(_DOSSIER_DONNEES or ".", LIBRE_FICHIER)
 
 
+def _libre_semaine():
+    """Numéro de la semaine en cours (celui des défis) : les puces et clés cachées changent de place chaque semaine."""
+    try:
+        return int(semaine_courante())
+    except Exception:
+        return 0
+
+
 def libre_charger():
     """Lit la sauvegarde du parc libre. Retourne le numéro de la ville (toujours le même pour ce joueur)."""
-    seed, trouves = 0, []
+    seed, trouves, totaux = 0, [], {"p": 0, "c": 0}
     try:
         with open(_libre_chemin(), "r", encoding="utf-8") as f:
             d = json.load(f)
         seed = int(d.get("seed", 0))
         trouves = [str(t) for t in d.get("trouves", [])]
+        t = d.get("totaux", {})
+        totaux = {"p": max(0, int(t.get("p", 0))), "c": max(0, int(t.get("c", 0)))}
     except Exception:
         pass
     if seed <= 0:
         seed = random.randint(1000, 999999)
-    LIBRE["seed"], LIBRE["trouves"] = seed, set(trouves)
+    sem = _libre_semaine()
+    garde = set()
+    for k in trouves:
+        parts = k.split(":")
+        if k[:1] == "l" and len(parts) == 3:                              # lieu secret : découvert pour toujours
+            garde.add(k)
+        elif k[:1] in ("p", "c") and len(parts) == 3:                     # ancien format : on le compte juste dans le total
+            totaux[k[0]] += 1
+        elif k[:1] in ("p", "c") and len(parts) == 4 and parts[3] == str(sem):
+            garde.add(k)                                                  # trouvé cette semaine (les autres semaines ont changé de place)
+    LIBRE["seed"], LIBRE["trouves"], LIBRE["totaux"], LIBRE["semaine"] = seed, garde, totaux, sem
     libre_sauver()
     return seed
 
@@ -1755,16 +1779,30 @@ def libre_charger():
 def libre_sauver():
     try:
         with open(_libre_chemin(), "w", encoding="utf-8") as f:
-            json.dump({"seed": LIBRE["seed"], "trouves": sorted(LIBRE["trouves"])}, f)
+            json.dump({"seed": LIBRE["seed"], "trouves": sorted(LIBRE["trouves"]), "totaux": LIBRE["totaux"], "semaine": LIBRE["semaine"]}, f)
     except Exception as e:
         print("⚠️ Sauvegarde du parc libre impossible :", e)
 
 
 def libre_reset():
     """Vide tout ce qui vit dans la ville (le numéro de la ville et les trouvailles sont conservés)."""
-    LIBRE.update(voitures=[], passants=[], pnj={}, caches={}, zones=set(), defs={}, figs={}, voit=None, msg="", msg_t=0, dial=None,
-                 t=0.0, nid=0, cam=None, e_prev=False, act_t=-1000, fx=[], t_spawn=0.0, doigts={}, souris=None,
-                 volant=0.0, volant_cible=0.0, gaz=0.0, frein=0.0, t_ar=0.0)
+    LIBRE.update(voitures=[], passants=[], pnj={}, caches={}, zones=set(), defs={}, figs={}, lieux={}, defs_l={}, voit=None, msg="", msg_t=0,
+                 dial=None, t=0.0, nid=0, cam=None, e_prev=False, act_t=-1000, fx=[], t_spawn=0.0, doigts={}, souris=None,
+                 volant=0.0, volant_cible=0.0, gaz=0.0, frein=0.0, t_ar=0.0, file_msg=[], hud_defis=[], t_hud=0.0, t_sem=0.0, vue_delta=0.0, vue_d=0.0, tuiles_s={}, off=None, off_q=0, ech_i=2, t_ech=60,
+                 bon_fps=0, budget_tuiles=2, buf=None)
+
+
+def _libre_verif_semaine():
+    """Au changement de semaine : de nouvelles puces et clés sont cachées ailleurs (les lieux secrets, eux, restent)."""
+    sem = _libre_semaine()
+    if sem != LIBRE["semaine"] and sem > 0:
+        LIBRE["semaine"] = sem
+        LIBRE["trouves"] = set(k for k in LIBRE["trouves"] if k[:1] == "l")
+        LIBRE["defs"].clear()
+        LIBRE["caches"].clear()
+        LIBRE["zones"].clear()
+        libre_sauver()
+        _libre_message("NOUVELLE SEMAINE : DE NOUVELLES PUCES ET CLÉS SONT CACHÉES !", 4200, True)
 
 
 def _libre_norm(a):
@@ -1777,8 +1815,15 @@ def _libre_vers(a, cible, pas):
     return _libre_norm(a + max(-pas, min(pas, d)))
 
 
-def _libre_message(txt, ms=2800):
-    LIBRE["msg"], LIBRE["msg_t"] = txt, pygame.time.get_ticks() + ms
+def _libre_message(txt, ms=2800, file=False):
+    """Affiche un message ; avec file=True il attend que le message en cours soit fini."""
+    t = pygame.time.get_ticks()
+    if file and t < LIBRE["msg_t"]:
+        LIBRE["file_msg"].append((txt, ms))
+        if len(LIBRE["file_msg"]) > 6:
+            LIBRE["file_msg"].pop(0)
+        return
+    LIBRE["msg"], LIBRE["msg_t"] = txt, t + ms
 
 
 # ---------- commandes tactiles : doigts posés sur les pédales ----------
@@ -1945,28 +1990,67 @@ def _libre_point_route(px, py, dmin, dmax):
 
 # ---------- objets cachés (puces de données, clés néon) : toujours aux mêmes endroits pour une même ville ----------
 def _libre_cache_defs(cx, cy):
+    """Puce ou clé cachée dans la zone cette semaine (position et présence changent chaque semaine)."""
     cle = (cx, cy)
     d = LIBRE["defs"].get(cle)
     if d is not None:
         return d
-    rng = random.Random((LIBRE["seed"] * 2654435761) ^ (cx * 40503) ^ (cy * 9973) ^ 0x5bd1)
+    sem = LIBRE["semaine"]
+    rng = random.Random((LIBRE["seed"] * 2654435761) ^ (cx * 40503) ^ (cy * 9973) ^ (sem * 104729) ^ 0x5bd1)
     d = []
     roll, roll_type = rng.random(), rng.random()
     cands = [(cx * PARC_CH + rng.randint(70, PARC_CH - 70), cy * PARC_CH + rng.randint(70, PARC_CH - 70)) for _ in range(10)]
     if roll < 0.15:
         typ = "cle" if roll_type < 0.2 else "puce"
-        d.append({"type": typ, "cands": cands, "x": cands[0][0], "y": cands[0][1], "cle": "%s:%d:%d" % (typ[0], cx, cy)})
+        d.append({"type": typ, "cands": cands, "x": cands[0][0], "y": cands[0][1], "cle": "%s:%d:%d:%d" % (typ[0], cx, cy, sem)})
     LIBRE["defs"][cle] = d
     return d
 
 
+# Lieux secrets : de petits endroits cachés, toujours aux mêmes places pour une même ville (environ 140 dans tout le Parc)
+_LIBRE_LIEUX = {
+    "grotte": ["La grotte des échos", "La grotte aux lucioles", "La caverne oubliée"],
+    "bunker": ["Le bunker oublié", "L'abri numéro 7", "Le bunker des hackers"],
+    "graffiti": ["Le mur des néons", "La fresque interdite", "Le graffiti vivant"],
+    "jardin": ["Le jardin des lucioles", "La clairière secrète", "Le jardin suspendu"],
+    "epave": ["L'épave fantôme", "La voiture du hacker", "L'épave en feu"],
+    "monolithe": ["Le monolithe silencieux", "La pierre des données", "Le totem néon"],
+}
+_LIBRE_LIEUX_BIOME = {0: ("jardin", "monolithe", "bunker"), 1: ("grotte", "jardin", "epave"), 2: ("graffiti", "bunker", "epave"),
+                      3: ("monolithe", "epave", "jardin"), 4: ("bunker", "epave", "graffiti")}
+_LIBRE_LIEUX_COUL = {"grotte": (0, 235, 255), "bunker": (190, 100, 255), "graffiti": (255, 60, 200), "jardin": (255, 190, 80),
+                     "epave": (255, 130, 40), "monolithe": (90, 255, 200)}
+
+
+def _libre_lieu_def(cx, cy):
+    """Lieu secret de la zone (ou None) : défini uniquement par le numéro de la ville, donc identique pour toute la vie du joueur."""
+    cle = (cx, cy)
+    if cle in LIBRE["defs_l"]:
+        return LIBRE["defs_l"][cle]
+    rng = random.Random((LIBRE["seed"] * 40503) ^ (cx * 7907) ^ (cy * 31013) ^ 0x1a7)
+    roll, choix, nom_i, ang = rng.random(), rng.random(), rng.randrange(3), rng.uniform(0, 6.283)
+    cands = [(cx * PARC_CH + rng.randint(110, PARC_CH - 110), cy * PARC_CH + rng.randint(110, PARC_CH - 110)) for _ in range(12)]
+    d = None
+    if roll < 0.065:
+        types = _LIBRE_LIEUX_BIOME[_parc_biome(cx, cy)]
+        typ = types[min(len(types) - 1, int(choix * len(types)))]
+        d = {"type": typ, "nom": _LIBRE_LIEUX[typ][nom_i], "cands": cands, "x": cands[0][0], "y": cands[0][1], "ang": ang,
+             "cle": "l:%d:%d" % (cx, cy)}
+    LIBRE["defs_l"][cle] = d
+    return d
+
+
 def _libre_indice(x, y):
-    """Phrase qui indique la direction et la distance du trésor caché non trouvé le plus proche."""
+    """Phrase qui indique la direction et la distance de la trouvaille (puce, clé ou lieu secret) non trouvée la plus proche."""
     zx, zy = int(x // PARC_CH), int(y // PARC_CH)
     best = None
     for cx_ in range(max(0, zx - 6), min(PARC_NC - 1, zx + 6) + 1):
         for cy_ in range(max(0, zy - 6), min(PARC_NC - 1, zy + 6) + 1):
-            for c in _libre_cache_defs(cx_, cy_):
+            cands = [dict(c, genre=c["type"]) for c in _libre_cache_defs(cx_, cy_)]
+            lieu = _libre_lieu_def(cx_, cy_)
+            if lieu is not None:
+                cands.append(dict(lieu, genre="lieu"))
+            for c in cands:
                 if c["cle"] in LIBRE["trouves"]:
                     continue
                 dd = math.hypot(c["x"] - x, c["y"] - y)
@@ -1979,7 +2063,8 @@ def _libre_indice(x, y):
     dirs = ["l'est", "le sud-est", "le sud", "le sud-ouest", "l'ouest", "le nord-ouest", "le nord", "le nord-est"]
     k = int(round(ang / (math.pi / 4))) % 8
     m = max(50, int(round(dd / LIBRE_PX_M / 50.0)) * 50)
-    return "Mon scanner capte %s vers %s, à environ %d m." % ("une puce" if c["type"] == "puce" else "une clé néon", dirs[k], m)
+    quoi = {"puce": "une puce", "cle": "une clé néon", "lieu": "un lieu secret"}[c["genre"]]
+    return "Mon scanner capte %s vers %s, à environ %d m." % (quoi, dirs[k], m)
 
 
 def _libre_pnj_zone(cx, cy):
@@ -2047,7 +2132,7 @@ def _libre_figs_zone(cx, cy):
 
 
 def _libre_gerer_zones(pzx, pzy):
-    """Fabrique PNJ, gens immobiles et objets cachés des zones proches (2 zones par image au plus) et oublie ceux des zones lointaines."""
+    """Fabrique PNJ, gens immobiles, objets cachés et lieux secrets des zones proches (2 zones par image au plus) et oublie ceux des zones lointaines."""
     rang = 3
     vus = LIBRE["zones"]
     manque = [(cx, cy) for cx in range(max(0, pzx - rang), min(PARC_NC - 1, pzx + rang) + 1)
@@ -2071,13 +2156,36 @@ def _libre_gerer_zones(pzx, pzy):
                     break
             if pos is not None:
                 LIBRE["caches"][(cx, cy)] = {"type": ch["type"], "x": pos[0], "y": pos[1], "cle": ch["cle"]}
+        lieu = _libre_lieu_def(cx, cy)
+        if lieu is not None:
+            for qx, qy in lieu["cands"]:
+                if not parc_bloque(qx, qy, 45) and not _libre_sur_route(qx, qy, 70):
+                    LIBRE["lieux"][(cx, cy)] = dict(lieu, x=qx, y=qy)
+                    break
     for cle in [c for c in vus if abs(c[0] - pzx) > rang + 1 or abs(c[1] - pzy) > rang + 1]:
         vus.discard(cle)
         LIBRE["pnj"].pop(cle, None)
         LIBRE["figs"].pop(cle, None)
         LIBRE["caches"].pop(cle, None)
+        LIBRE["lieux"].pop(cle, None)
     if len(LIBRE["defs"]) > 900:
         LIBRE["defs"].clear()
+    if len(LIBRE["defs_l"]) > 3000:
+        LIBRE["defs_l"].clear()
+
+
+def _libre_defis(genre):
+    """Fait avancer les défis de la semaine liés aux trouvailles et affiche la progression."""
+    try:
+        gagnes, suivi = defis_decouverte(genre)
+    except Exception as e:
+        print("⚠️ Défis de découverte :", e)
+        return
+    for texte, recomp in gagnes:
+        _libre_message("DÉFI RÉUSSI : %s   +%d pièces" % (texte, recomp), 4200, True)
+    if suivi and not gagnes:
+        _libre_message(suivi, 2600, True)
+    LIBRE["t_hud"] = 0.0
 
 
 def _libre_ramasser(px, py):
@@ -2085,13 +2193,22 @@ def _libre_ramasser(px, py):
         if (ch["x"] - px) ** 2 + (ch["y"] - py) ** 2 < 40 * 40:
             LIBRE["trouves"].add(ch["cle"])
             del LIBRE["caches"][cle]
+            LIBRE["totaux"][ch["cle"][0]] += 1
             libre_sauver()
             LIBRE["fx"].append([ch["x"], ch["y"], pygame.time.get_ticks(), ch["type"]])
-            nb = sum(1 for k in LIBRE["trouves"] if k[0] == ch["cle"][0])
-            if ch["type"] == "puce":
-                _libre_message("PUCE DE DONNÉES TROUVÉE !  (%d)" % nb, 3200)
-            else:
-                _libre_message("CLÉ NÉON TROUVÉE !  (%d)" % nb, 3200)
+            nb = LIBRE["totaux"][ch["cle"][0]]
+            _libre_message(("PUCE DE DONNÉES TROUVÉE !  (%d)" if ch["type"] == "puce" else "CLÉ NÉON TROUVÉE !  (%d)") % nb, 3000, True)
+            _libre_defis(ch["type"])
+    for cle, lieu in list(LIBRE["lieux"].items()):
+        if lieu["cle"] in LIBRE["trouves"]:
+            continue
+        if (lieu["x"] - px) ** 2 + (lieu["y"] - py) ** 2 < 62 * 62:
+            LIBRE["trouves"].add(lieu["cle"])
+            libre_sauver()
+            LIBRE["fx"].append([lieu["x"], lieu["y"], pygame.time.get_ticks(), "lieu"])
+            nb = sum(1 for k in LIBRE["trouves"] if k[0] == "l")
+            _libre_message("LIEU SECRET DÉCOUVERT : %s  (%d)" % (lieu["nom"].upper(), nb), 4200, True)
+            _libre_defis("lieu")
 
 
 # ---------- circulation : les voitures suivent les routes, tournent aux carrefours et font le tour des places en rond-point ----------
@@ -2100,7 +2217,7 @@ def _libre_nouvelle_voiture(x, y, ang, mode, coul=None, vmax=None):
     return {"id": LIBRE["nid"], "x": float(x), "y": float(y), "ang": ang, "v": 0.0,
             "coul": random.randrange(len(_LIBRE_COUL)) if coul is None else coul, "mode": mode, "etat": "ligne",
             "axe": None, "sens": 1, "pos_axe": 0.0, "dec": None, "traj": None, "vmax": vmax or random.uniform(2.3, 3.5),
-            "attente": 0.0, "demi": None, "abandon": False}
+            "attente": 0.0, "demi": None, "abandon": False, "vx": 0.0, "vy": 0.0, "yaw": 0.0}
 
 
 def _libre_cap(axe, sens):
@@ -2323,7 +2440,7 @@ def _libre_depart():
         x, y = px + dx_, py + dy_
         if not _libre_voiture_touche_decor(x, y, ang) and not _libre_sur_route(x, y, 24):
             LIBRE["voitures"].append(_libre_nouvelle_voiture(x, y, ang, "gare", coul=coul))
-    _libre_message("BIENVENUE ! APPROCHE-TOI D'UNE VOITURE ET OUVRE LA PORTIÈRE", 6000)
+    _libre_message("BIENVENUE ! APPROCHE-TOI D'UNE VOITURE ET OUVRE LA PORTIÈRE", 3500)
 
 
 def _libre_vitesse_cible(c, obst):
@@ -2459,13 +2576,14 @@ def _libre_maj_voitures(f, px, py):
 
 # ---------- conduite du joueur : volant, pédales, vraie physique de voiture ----------
 def _libre_conduire(c, f, gaz, frein, volant):
-    """gaz et frein de 0 à 1 ; volant de -1 (gauche) à 1 (droite). Le braquage diminue avec la vitesse, comme une vraie voiture."""
+    """gaz et frein de 0 à 1 ; volant de -1 (gauche) à 1 (droite).
+    Conduite souple : le volant tourne progressivement, la voiture pivote en douceur, et elle glisse très légèrement dans les virages serrés à grande vitesse."""
     v = c["v"]
     if frein > 0.25:
         if v > 0.15:
-            v = max(0.0, v - 0.36 * frein * f)
+            v = max(0.0, v - 0.30 * frein * f)
         elif LIBRE["t_ar"] > 28 or v < -0.05:                            # frein maintenu à l'arrêt : marche arrière
-            v = max(LIBRE_VMAX_ARR, v - 0.06 * frein * f)
+            v = max(LIBRE_VMAX_ARR, v - 0.05 * frein * f)
         else:
             v = 0.0
             LIBRE["t_ar"] += f
@@ -2473,31 +2591,46 @@ def _libre_conduire(c, f, gaz, frein, volant):
         LIBRE["t_ar"] = 0.0
     if gaz > 0.08 and frein <= 0.25:
         if v < 0:
-            v = min(0.0, v + 0.30 * f)                                   # on casse la marche arrière avant de repartir
+            v = min(0.0, v + 0.26 * f)                                   # on casse la marche arrière avant de repartir
         else:
-            v += 0.105 * gaz * f * (1.0 - v / (LIBRE_VMAX + 0.8))
+            v += 0.10 * gaz * f * (1.0 - v / (LIBRE_VMAX + 0.8))
     elif frein <= 0.25:
-        v *= max(0.0, 1.0 - 0.012 * f)                                   # frein moteur
+        v *= max(0.0, 1.0 - 0.010 * f)                                   # frein moteur
         if abs(v) < 0.02:
             v = 0.0
     v = max(LIBRE_VMAX_ARR, min(LIBRE_VMAX, v))
     deja = _libre_voiture_touche_decor(c["x"], c["y"], c["ang"])         # déjà coincée : on laisse sortir
-    if abs(v) > 0.05 and abs(volant) > 0.01:
-        braquage = volant * 0.62 / (1.0 + (abs(v) / 3.6) ** 2)           # plus on roule vite, moins les roues tournent
-        na = c["ang"] + v * f * math.tan(braquage) / 46.0
+    # rotation : le braquage diminue avec la vitesse et la voiture pivote progressivement (jamais d'un coup)
+    braq = volant * 0.62 / (1.0 + (abs(v) / 3.6) ** 2)
+    yaw_cible = (v * math.tan(braq) / 46.0) if abs(v) > 0.03 else 0.0
+    c["yaw"] += (yaw_cible - c["yaw"]) * min(1.0, 0.20 * f)
+    if abs(c["yaw"]) > 1e-4:
+        na = c["ang"] + c["yaw"] * f
         if deja or not _libre_voiture_touche_decor(c["x"], c["y"], na):
             c["ang"] = na
-    dx, dy = math.cos(c["ang"]) * v * f, math.sin(c["ang"]) * v * f
+        else:
+            c["yaw"] = 0.0
+    # adhérence : la vitesse réelle rejoint le cap en douceur
+    hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+    grip = 0.36 - 0.20 * min(1.0, abs(v) / LIBRE_VMAX) * min(1.0, abs(volant) * 1.4)
+    k = min(1.0, grip * f)
+    c["vx"] += (hx * v - c["vx"]) * k
+    c["vy"] += (hy * v - c["vy"]) * k
+    dx, dy = c["vx"] * f, c["vy"] * f
     if deja or not _libre_voiture_touche_decor(c["x"] + dx, c["y"] + dy, c["ang"]):
         c["x"] += dx
         c["y"] += dy
-    elif not _libre_voiture_touche_decor(c["x"] + dx, c["y"], c["ang"]):
+    elif not _libre_voiture_touche_decor(c["x"] + dx, c["y"], c["ang"]):    # on longe l'obstacle au lieu de s'arrêter net
         c["x"] += dx
-        v *= 0.8
+        c["vy"] *= 0.3
+        v *= 0.93
     elif not _libre_voiture_touche_decor(c["x"], c["y"] + dy, c["ang"]):
         c["y"] += dy
-        v *= 0.8
+        c["vx"] *= 0.3
+        v *= 0.93
     else:
+        c["vx"] *= -0.25
+        c["vy"] *= -0.25
         v = -v * 0.25                                                    # choc : petit rebond
     for o in LIBRE["voitures"]:                                          # choc avec une autre voiture
         if o is c or abs(o["x"] - c["x"]) > 100 or abs(o["y"] - c["y"]) > 100:
@@ -2514,38 +2647,41 @@ def _libre_conduire(c, f, gaz, frein, volant):
                         c["x"], c["y"] = nx_, ny_
                     touche = True
         if touche:
-            v *= 0.82
+            v *= 0.88
+            c["vx"] *= 0.88
+            c["vy"] *= 0.88
     c["v"] = v
 
 
 def _libre_commandes_conduite(f):
     """Lit volant (doigt sur le volant, clavier ou manette) et pédales ; retourne (gaz, frein, volant)."""
-    cible = LIBRE["volant_cible"]
-    touche_volant = False
+    cible, toucher = None, False
     if joystick_actif:
         vx, vy = manette_x - JOY_CENTRE_X, manette_y - JOY_CENTRE_Y
         if math.hypot(vx, vy) > 18:
             a = _libre_norm(math.atan2(vy, vx) + math.pi / 2)            # 0 = volant droit, vers le haut
             cible = max(-1.0, min(1.0, a / LIBRE_VOLANT_MAX))
-        touche_volant = True
+        else:
+            cible = LIBRE["volant_cible"]
+        toucher = True
     im = _in_deplacement()
     gaz_t = frein_t = 0.0
     if im is not None:
-        cible = im[0]
+        cible, toucher = im[0], True
         gaz_t, frein_t = max(0.0, -im[1]), max(0.0, im[1])
-        touche_volant = True
-    if not touche_volant:
-        cible = 0.0                                                      # on lâche le volant : il se remet droit
+    if cible is None or abs(cible) < 0.03:
+        cible = 0.0                                                      # zone morte : la voiture roule bien droit
     LIBRE["volant_cible"] = cible
-    LIBRE["volant"] += (cible - LIBRE["volant"]) * min(1.0, (0.5 if touche_volant else 0.10) * f)
+    pas = (0.085 if toucher else 0.05) * f                               # le volant tourne à vitesse limitée : plus de coups secs
+    LIBRE["volant"] += max(-pas, min(pas, cible - LIBRE["volant"]))
     frein_r, gaz_r = _libre_pedales()
     pts = list(LIBRE["doigts"].values()) + ([LIBRE["souris"]] if LIBRE["souris"] is not None else [])
     if any(gaz_r.inflate(30, 30).collidepoint(p) for p in pts):
         gaz_t = 1.0
     if any(frein_r.inflate(30, 30).collidepoint(p) for p in pts):
         frein_t = 1.0
-    LIBRE["gaz"] += (gaz_t - LIBRE["gaz"]) * min(1.0, 0.22 * f)
-    LIBRE["frein"] += (frein_t - LIBRE["frein"]) * min(1.0, 0.45 * f)
+    LIBRE["gaz"] += (gaz_t - LIBRE["gaz"]) * min(1.0, 0.18 * f)
+    LIBRE["frein"] += (frein_t - LIBRE["frein"]) * min(1.0, 0.40 * f)
     return LIBRE["gaz"], LIBRE["frein"], LIBRE["volant"]
 
 
@@ -2577,9 +2713,10 @@ def _libre_entrer(c):
                 break
     c["mode"], c["etat"], c["demi"], c["traj"] = "joueur", "ligne", None, None
     c["axe"], c["abandon"] = None, False
+    c["yaw"], c["vx"], c["vy"] = 0.0, math.cos(c["ang"]) * c["v"], math.sin(c["ang"]) * c["v"]
     LIBRE["voit"], LIBRE["dial"] = c, None
     LIBRE["volant"] = LIBRE["volant_cible"] = LIBRE["gaz"] = LIBRE["frein"] = LIBRE["t_ar"] = 0.0
-    _libre_message("EN VOITURE !  VOLANT À GAUCHE, PÉDALES À DROITE", 4200)
+    _libre_message("EN VOITURE !  VOLANT À GAUCHE, PÉDALES À DROITE", 3800)
 
 
 def _libre_sortir():
@@ -2768,41 +2905,109 @@ def _libre_maj_monde(f, px, py):
     _libre_separer_passants()
 
 
-# ---------- caméra : en voiture, l'écran reste fixe et ne glisse que quand la voiture approche du bord ----------
-def _libre_camera(voit, f):
+# ---------- caméra du dessus : elle suit la voiture et tourne avec elle (le haut de l'écran = devant la voiture) ----------
+def _libre_vue(voit, f):
+    """Position et rotation de la caméra. À pied elle est droite ; en voiture elle tourne doucement pour que la voiture regarde toujours vers le haut."""
     px, py = PARC["x"], PARC["y"]
-    cam = LIBRE["cam"]
-    if cam is None:
-        cam = LIBRE["cam"] = {"x": px, "y": py, "pan": None}
-    if voit is None:                                                     # à pied : la caméra rejoint le joueur et reste sur lui
-        dx, dy = px - cam["x"], py - cam["y"]
-        if math.hypot(dx, dy) < 3:
-            cam["x"], cam["y"] = px, py
+    if voit is not None:
+        cible, cible_d = _libre_norm(-math.pi / 2 - voit["ang"]), HAUTEUR * 0.17      # la voiture est un peu sous le centre : on voit mieux devant
+    else:
+        cible, cible_d = 0.0, 0.0
+    k = min(1.0, (0.13 if voit is not None else 0.10) * f)
+    LIBRE["vue_delta"] = _libre_norm(LIBRE["vue_delta"] + _libre_norm(cible - LIBRE["vue_delta"]) * k)
+    LIBRE["vue_d"] += (cible_d - LIBRE["vue_d"]) * min(1.0, 0.08 * f)
+    dl, d = LIBRE["vue_delta"], LIBRE["vue_d"]
+    cx, cy = px - d * math.sin(dl), py - d * math.cos(dl)
+    if abs(dl) < 0.004 and d < 0.5:                                      # à pied : on ne montre jamais le vide au bord du monde
+        cx = min(max(cx, LARGEUR / 2.0), PARC_MONDE - LARGEUR / 2.0)
+        cy = min(max(cy, HAUTEUR / 2.0), PARC_MONDE - HAUTEUR / 2.0)
+    return {"cx": cx, "cy": cy, "delta": dl, "cd": math.cos(dl), "sd": math.sin(dl)}
+
+
+def _vue_pos(v, x, y):
+    """Où se trouve le point du monde (x, y) à l'écran, selon la rotation de la caméra."""
+    rx, ry = x - v["cx"], y - v["cy"]
+    return int(LARGEUR / 2.0 + rx * v["cd"] - ry * v["sd"]), int(HAUTEUR / 2.0 + rx * v["sd"] + ry * v["cd"])
+
+
+def _libre_tuile_s(cx, cy, tuile, taille):
+    """Tuile réduite (mise en mémoire) pour dessiner le terrain tourné à moindre coût."""
+    cache = LIBRE["tuiles_s"]
+    t = cache.get((cx, cy))
+    if t is not None and t.get_width() == taille:
+        return t
+    if LIBRE["budget_tuiles"] > 0:
+        LIBRE["budget_tuiles"] -= 1
+        t = pygame.transform.smoothscale(tuile, (taille, taille))
+        cache[(cx, cy)] = t
+        return t
+    return pygame.transform.scale(tuile, (taille, taille))
+
+
+def _libre_terrain(v):
+    """Dessine le terrain : tout droit à pied ; tourné (dans une surface réduite puis agrandie) quand la caméra suit la voiture."""
+    if abs(v["delta"]) < 0.004:
+        cam_x, cam_y = int(round(v["cx"] - LARGEUR / 2.0)), int(round(v["cy"] - HAUTEUR / 2.0))
+        for cx in range(max(0, cam_x // PARC_CH), min(PARC_NC - 1, (cam_x + LARGEUR) // PARC_CH) + 1):
+            for cy in range(max(0, cam_y // PARC_CH), min(PARC_NC - 1, (cam_y + HAUTEUR) // PARC_CH) + 1):
+                surf = PARC["surf"].get((cx, cy))
+                px, py = cx * PARC_CH - cam_x, cy * PARC_CH - cam_y
+                if surf is not None:
+                    ecran.blit(surf, (px, py))
+                else:
+                    ecran.fill(_PC_HERBE, (px, py, PARC_CH, PARC_CH))
+        return
+    LIBRE["t_ech"] -= 1
+    if LIBRE["t_ech"] <= 0:                                              # la résolution s'adapte à la puissance du téléphone
+        LIBRE["t_ech"] = 60
+        fps = clock.get_fps()
+        if 0 < fps < 42 and LIBRE["ech_i"] > 0:
+            LIBRE["ech_i"] -= 1
+            LIBRE["bon_fps"] = 0
+        elif fps >= 57:
+            LIBRE["bon_fps"] += 1
+            if LIBRE["bon_fps"] >= 3 and LIBRE["ech_i"] < len(LIBRE_ECHELLES) - 1:
+                LIBRE["ech_i"] += 1
+                LIBRE["bon_fps"] = 0
         else:
-            k = min(1.0, 0.16 * f)
-            cam["x"] += dx * k
-            cam["y"] += dy * k
-        cam["pan"] = None
-        return cam["x"], cam["y"]
-    sx, sy = voit["x"] - cam["x"], voit["y"] - cam["y"]
-    if cam["pan"] is None and (abs(sx) > LARGEUR * 0.5 - 150 or abs(sy) > HAUTEUR * 0.5 - 110):
-        tx, ty = voit["x"] + math.cos(voit["ang"]) * 260, voit["y"] + math.sin(voit["ang"]) * 260   # on recentre un peu devant la voiture
-        cam["pan"] = {"t": 0.0, "x0": cam["x"], "y0": cam["y"], "x1": tx, "y1": ty}
-    if cam["pan"] is not None:
-        p = cam["pan"]
-        p["t"] += f
-        k = min(1.0, p["t"] / 50.0)
-        e = k * k * (3 - 2 * k)
-        cam["x"], cam["y"] = p["x0"] + (p["x1"] - p["x0"]) * e, p["y0"] + (p["y1"] - p["y0"]) * e
-        if k >= 1.0:
-            cam["pan"] = None
-    sx, sy = voit["x"] - cam["x"], voit["y"] - cam["y"]                  # sécurité : la voiture ne sort jamais de l'écran
-    lx, ly = LARGEUR * 0.5 - 60, HAUTEUR * 0.5 - 60
-    if abs(sx) > lx:
-        cam["x"] += sx - math.copysign(lx, sx)
-    if abs(sy) > ly:
-        cam["y"] += sy - math.copysign(ly, sy)
-    return cam["x"], cam["y"]
+            LIBRE["bon_fps"] = 0
+    s, lisse = LIBRE_ECHELLES[LIBRE["ech_i"]]
+    Q = int(math.hypot(LARGEUR * s, HAUTEUR * s)) + 4
+    ts = int(math.ceil(PARC_CH * s))
+    if LIBRE["off"] is None or LIBRE["off_q"] != Q or LIBRE["tuiles_s"].get("s") != s:
+        LIBRE["off"] = pygame.Surface((Q, Q)).convert()
+        LIBRE["off_q"] = Q
+        LIBRE["tuiles_s"] = {"s": s}
+    LIBRE["budget_tuiles"] = 2
+    off = LIBRE["off"]
+    demi = Q / (2.0 * s)                                                 # demi-côté du carré du monde dessiné, en pixels du monde
+    wx0, wy0 = v["cx"] - demi, v["cy"] - demi
+    if wx0 < 0 or wy0 < 0 or wx0 + 2 * demi > PARC_MONDE or wy0 + 2 * demi > PARC_MONDE:
+        off.fill((10, 12, 26))                                           # (le fond ne sert qu'aux bords du monde)
+    for cx in range(max(0, int(wx0 // PARC_CH)), min(PARC_NC - 1, int((wx0 + 2 * demi) // PARC_CH)) + 1):
+        for cy in range(max(0, int(wy0 // PARC_CH)), min(PARC_NC - 1, int((wy0 + 2 * demi) // PARC_CH)) + 1):
+            surf = PARC["surf"].get((cx, cy))
+            px, py = int(round((cx * PARC_CH - wx0) * s)), int(round((cy * PARC_CH - wy0) * s))
+            if surf is not None:
+                off.blit(_libre_tuile_s(cx, cy, surf, ts), (px, py))
+            else:
+                off.fill(_PC_HERBE, (px, py, ts, ts))
+    if LIBRE["t"] % 180 < 1.5:                                           # on libère les tuiles réduites des zones oubliées
+        for k in [k for k in LIBRE["tuiles_s"] if k != "s" and k not in PARC["surf"]]:
+            del LIBRE["tuiles_s"][k]
+    rot = pygame.transform.rotate(off, -math.degrees(v["delta"]))
+    cw, ch = int(round(LARGEUR * s)), int(round(HAUTEUR * s))
+    r = pygame.Rect(0, 0, cw, ch)
+    r.center = rot.get_rect().center
+    r.clamp_ip(rot.get_rect())
+    seg = rot.subsurface(r)
+    if LIBRE["buf"] is None or LIBRE["buf"].get_size() != (LARGEUR, HAUTEUR):
+        LIBRE["buf"] = pygame.Surface((LARGEUR, HAUTEUR)).convert()
+    if lisse:
+        pygame.transform.smoothscale(seg, (LARGEUR, HAUTEUR), LIBRE["buf"])
+    else:
+        pygame.transform.scale(seg, (LARGEUR, HAUTEUR), LIBRE["buf"])
+    ecran.blit(LIBRE["buf"], (0, 0))
 
 
 # ---------- dessin ----------
@@ -2884,22 +3089,139 @@ def _libre_bouton_action(cx, cy, r, couleur, dessin, label):
     ecran.blit(t, (cx - t.get_width() // 2, cy + r + 8))
 
 
+def _libre_dessiner_lieu(l, sx, sy, t_ms, d, trouve, delta=0.0):
+    """Lieu secret : il ne se devine que de près (lueur discrète de loin) ; une fois découvert, il reste visible avec son nom."""
+    typ = l["type"]
+    col = _LIBRE_LIEUX_COUL[typ]
+    if d < 420:
+        lv = 1 + min(2, int((1.0 - d / 420.0) * 3))
+        _px_halo(ecran, sx, sy, tuple(int(c * lv / 4) for c in col), 40 + 20 * (lv - 1))
+    if d >= 270 and not trouve:
+        return
+    pulse = 0.5 + 0.5 * math.sin(t_ms / 450.0 + l["x"])
+    if typ == "grotte":
+        pygame.draw.ellipse(ecran, (8, 10, 18), (sx - 34, sy - 20, 68, 44))
+        pygame.draw.ellipse(ecran, (64, 70, 90), (sx - 34, sy - 20, 68, 44), 5)
+        pygame.draw.ellipse(ecran, col, (sx - 16, sy - 5, 32, 18), 2)
+        for k in range(6):
+            a = k * math.pi / 3 + 0.4
+            pygame.draw.circle(ecran, (86, 92, 114), (int(sx + math.cos(a) * 34), int(sy + math.sin(a) * 21)), 5)
+    elif typ == "bunker":
+        pygame.draw.rect(ecran, (34, 38, 54), (sx - 30, sy - 22, 60, 44), border_radius=8)
+        pygame.draw.rect(ecran, (96, 102, 128), (sx - 30, sy - 22, 60, 44), 3, border_radius=8)
+        pygame.draw.line(ecran, (96, 102, 128), (sx - 30, sy), (sx + 30, sy), 3)
+        pygame.draw.line(ecran, (96, 102, 128), (sx, sy - 22), (sx, sy + 22), 3)
+        pygame.draw.circle(ecran, col, (sx, sy), 5 + int(3 * pulse))
+    elif typ == "graffiti":
+        pygame.draw.rect(ecran, (16, 14, 28), (sx - 36, sy - 26, 72, 52), border_radius=6)
+        pygame.draw.lines(ecran, col, False, [(sx - 28, sy + 14), (sx - 14, sy - 16), (sx, sy + 12), (sx + 14, sy - 14), (sx + 28, sy + 10)], 4)
+        pygame.draw.line(ecran, (255, 230, 70), (sx - 26, sy - 20), (sx + 26, sy - 20), 3)
+        pygame.draw.circle(ecran, (255, 230, 70), (sx + 22, sy + 14), 4)
+    elif typ == "jardin":
+        for k in range(10):
+            a = k * math.pi / 5 + t_ms / 3000.0
+            pygame.draw.circle(ecran, (255, 120, 190) if k % 2 else (255, 214, 90), (int(sx + math.cos(a) * 30), int(sy + math.sin(a) * 30)), 5)
+        pygame.draw.circle(ecran, (255, 255, 200), (sx, sy), 4 + int(3 * pulse))
+    elif typ == "epave":
+        s_ = _libre_sprite(2, l["ang"] + delta)
+        ecran.blit(s_, (sx - s_.get_width() // 2, sy - s_.get_height() // 2))
+        for k in range(3):
+            fx_ = sx - 8 + k * 9 + int(3 * math.sin(t_ms / 120.0 + k * 2))
+            fy_ = sy - 6 - int(8 * ((t_ms / 300.0 + k * 0.37) % 1.0))
+            pygame.draw.circle(ecran, (255, 160 - 40 * k, 40), (fx_, fy_), 4 - k)
+    else:
+        pygame.draw.ellipse(ecran, (2, 4, 12), (sx - 18, sy + 22, 36, 12))
+        pygame.draw.rect(ecran, (22, 26, 40), (sx - 12, sy - 32, 24, 60), border_radius=4)
+        pygame.draw.rect(ecran, col, (sx - 12, sy - 32, 24, 60), 2, border_radius=4)
+        for k in range(3):
+            pygame.draw.line(ecran, col, (sx - 6, sy - 20 + k * 16), (sx + 6, sy - 20 + k * 16 + (4 if k % 2 else -4)), 2)
+    if trouve:
+        t = rendu_texte(police_petite, l["nom"], True, (255, 220, 90))
+        if d < 330:
+            ecran.blit(t, (sx - t.get_width() // 2, sy - 52))
+        pygame.draw.polygon(ecran, (255, 220, 90), [(sx, sy - 70), (sx + 5, sy - 62), (sx, sy - 54), (sx - 5, sy - 62)]) if d >= 330 else None
+
+
+def _libre_volant_surface(r):
+    """Volant dessiné une seule fois (en grande taille puis réduit pour des bords lisses) : jante cuir surpiquée, trois branches, moyeu FLEX."""
+    cle = ("volant", r)
+    b = _LIBRE_BASE.get(cle)
+    if b is not None:
+        return b
+    S = 2
+    R = r * S
+    n = 2 * R + 28 * S
+    surf = pygame.Surface((n, n), pygame.SRCALPHA)
+    c0 = n // 2
+    rw = int(R * 0.17)                                                   # épaisseur de la jante
+    for i in range(10):                                                  # ombre douce
+        pygame.draw.circle(surf, (0, 0, 0, 14), (c0 + 3 * S, c0 + 6 * S), R + (10 - i) * S)
+    for i in range(rw):                                                  # jante : ombrage cylindrique
+        t = i / float(max(1, rw - 1))
+        g = int(24 + 62 * max(0.0, 1.0 - abs(t - 0.42) * 2.0))
+        pygame.draw.circle(surf, (g, g + 2, g + 11), (c0, c0), R - i, S + 1)
+    pygame.draw.arc(surf, (150, 160, 185, 170), (c0 - R + rw // 3, c0 - R + rw // 3, 2 * (R - rw // 3), 2 * (R - rw // 3)),
+                    math.radians(105), math.radians(170), max(2, S * 2))   # reflet
+    pygame.draw.circle(surf, (0, 205, 240), (c0, c0), R - rw + S, max(2, S))   # liseré néon intérieur
+    for base in (0.0, math.pi):                                          # prises en main à 3 h et 9 h
+        pygame.draw.arc(surf, (12, 14, 20), (c0 - R, c0 - R, 2 * R, 2 * R), -base - 0.34, -base + 0.34, rw + S)
+        for k in range(-4, 5):
+            a = base + k * 0.075
+            pygame.draw.line(surf, (46, 50, 62), (c0 + math.cos(a) * (R - 2), c0 + math.sin(a) * (R - 2)),
+                             (c0 + math.cos(a) * (R - rw + 2), c0 + math.sin(a) * (R - rw + 2)), max(1, S // 2))
+    for k in range(96):                                                  # surpiqûres
+        a = k * 2 * math.pi / 96.0
+        pygame.draw.circle(surf, (176, 182, 202), (int(c0 + math.cos(a) * (R - rw * 0.5)), int(c0 + math.sin(a) * (R - rw * 0.5))), max(1, S // 2))
+    pygame.draw.rect(surf, (236, 40, 72), (c0 - 3 * S, c0 - R, 6 * S, rw))                 # repère du haut
+    pygame.draw.rect(surf, (255, 255, 255), (c0 - 1 * S, c0 - R, 2 * S, rw))
+    for da in (0.0, math.pi / 2, math.pi):                               # trois branches : droite, bas, gauche
+        ux, uy = math.cos(da), math.sin(da)
+        qx, qy = -uy, ux
+        w0, w1 = R * 0.15, R * 0.075
+        r0, r1 = R * 0.2, R - rw + 2 * S
+        pts = [(c0 + ux * r0 + qx * w0, c0 + uy * r0 + qy * w0), (c0 + ux * r1 + qx * w1, c0 + uy * r1 + qy * w1),
+               (c0 + ux * r1 - qx * w1, c0 + uy * r1 - qy * w1), (c0 + ux * r0 - qx * w0, c0 + uy * r0 - qy * w0)]
+        pygame.draw.polygon(surf, (44, 48, 62), pts)
+        pygame.draw.polygon(surf, (100, 106, 130), pts, max(2, S))
+        pygame.draw.line(surf, (178, 186, 208), (c0 + ux * r0, c0 + uy * r0), (c0 + ux * (r1 - 4 * S), c0 + uy * (r1 - 4 * S)), S * 2)
+        pygame.draw.line(surf, (0, 205, 240), (c0 + ux * r0 + qx * w0 * 0.75, c0 + uy * r0 + qy * w0 * 0.75),
+                         (c0 + ux * r1 + qx * w1 * 0.75, c0 + uy * r1 + qy * w1 * 0.75), max(1, S // 2 + 1))
+    for da, col in ((0.0, (0, 255, 128)), (math.pi, (255, 60, 100))):    # boutons sur les branches
+        pygame.draw.circle(surf, col, (int(c0 + math.cos(da) * R * 0.56), int(c0 + math.sin(da) * R * 0.56)), int(R * 0.055))
+    hub = int(R * 0.30)                                                  # moyeu avec l'emblème FLEX
+    pygame.draw.circle(surf, (22, 24, 34), (c0, c0), hub)
+    pygame.draw.circle(surf, (160, 166, 186), (c0, c0), hub, S * 3)
+    pygame.draw.circle(surf, (0, 205, 240), (c0, c0), hub - S * 4, max(2, S))
+    try:
+        t = pygame.font.SysFont(None, int(R * 0.34), bold=True).render("FLEX", True, (0, 225, 255))
+        surf.blit(t, (c0 - t.get_width() // 2, c0 - t.get_height() // 2))
+    except Exception:
+        pass
+    final = pygame.transform.smoothscale(surf, (n // S, n // S))
+    _LIBRE_BASE[cle] = final
+    return final
+
+
 def _libre_dessiner_volant(cx, cy, r, angle):
-    """Vrai volant à l'écran : il tourne avec le doigt, trois branches, repère rouge en haut."""
-    col = CYAN_NEON
-    dessiner_halo(cx, cy, r + 28, col, 0.3, 2)
-    pygame.draw.circle(ecran, (8, 10, 20), (cx, cy), r + 8)
-    pygame.draw.circle(ecran, (34, 38, 58), (cx, cy), r, 15)
-    pygame.draw.circle(ecran, col, (cx, cy), r + 7, 3)
-    pygame.draw.circle(ecran, eclaircir(col, 0.3), (cx, cy), r - 15, 2)
-    for da in (0.0, math.pi / 2, math.pi):                               # branches : droite, bas, gauche
-        a = angle + da
-        pygame.draw.line(ecran, (60, 66, 96), (cx, cy), (int(cx + math.cos(a) * (r - 14)), int(cy + math.sin(a) * (r - 14))), 11)
-        pygame.draw.line(ecran, col, (cx, cy), (int(cx + math.cos(a) * (r - 14)), int(cy + math.sin(a) * (r - 14))), 2)
-    pygame.draw.circle(ecran, (20, 24, 40), (cx, cy), 20)
-    pygame.draw.circle(ecran, col, (cx, cy), 20, 3)
-    mx, my = cx + math.sin(angle) * (r - 7), cy - math.cos(angle) * (r - 7)
-    pygame.draw.circle(ecran, ROUGE_ALERTE, (int(mx), int(my)), 6)      # repère du haut du volant
+    """Vrai volant à l'écran : il tourne avec le doigt ; on voit la main posée dessus."""
+    dessiner_halo(cx, cy, r + 26, CYAN_NEON, 0.28, 2)
+    pas = int(round(math.degrees(angle) / 5.0))                          # le volant tourné est mémorisé par pas de 5°
+    cle = ("volant_rot", r, pas)
+    rot = _LIBRE_BASE.get(cle)
+    if rot is None:
+        if len(_LIBRE_BASE) > 400:
+            _LIBRE_BASE.clear()
+        rot = pygame.transform.rotozoom(_libre_volant_surface(r), -pas * 5.0, 1.0)
+        _LIBRE_BASE[cle] = rot
+    ecran.blit(rot, (cx - rot.get_width() // 2, cy - rot.get_height() // 2))
+    if joystick_actif:                                                   # la « main » du joueur sur la jante
+        vx, vy = manette_x - cx, manette_y - cy
+        d = math.hypot(vx, vy)
+        if d > 1:
+            m = min(d, r * 0.9)
+            hx, hy = int(cx + vx / d * m), int(cy + vy / d * m)
+            pygame.draw.circle(ecran, (255, 255, 255), (hx, hy), 17, 3)
+            pygame.draw.circle(ecran, (0, 205, 240), (hx, hy), 9)
 
 
 def _libre_dessiner_pedale(rect, couleur, enfoncee, label, fleche):
@@ -2980,26 +3302,32 @@ def jouer_libre():
             PARC["x"] += dx
         if dy != 0 and not parc_bloque(PARC["x"], PARC["y"] + dy) and not _libre_bloque_pieton(PARC["x"], PARC["y"] + dy):
             PARC["y"] += dy
-    cam_cx, cam_cy = _libre_camera(voit, f)
-    cam_x = int(min(max(cam_cx - LARGEUR // 2, 0), PARC_MONDE - LARGEUR))
-    cam_y = int(min(max(cam_cy - HAUTEUR // 2, 0), PARC_MONDE - HAUTEUR))
-    _parc_gerer(cam_x, cam_y, False, 400 if voit is not None else 320)
+    vue = _libre_vue(voit, f)
+    delta = vue["delta"]
+    tourne = abs(delta) > 0.004 or LIBRE["vue_d"] > 0.5
+    _parc_gerer(int(vue["cx"] - LARGEUR / 2.0), int(vue["cy"] - HAUTEUR / 2.0), False, 430 if tourne else 320)
     _parc_decouvrir(PARC["x"], PARC["y"])
+    LIBRE["t_sem"] -= f
+    if LIBRE["t_sem"] <= 0:
+        LIBRE["t_sem"] = 600.0
+        _libre_verif_semaine()
     _libre_gerer_zones(int(PARC["x"] // PARC_CH), int(PARC["y"] // PARC_CH))
     _libre_maj_monde(f, PARC["x"], PARC["y"])
     _libre_ramasser(PARC["x"], PARC["y"])
+    LIBRE["t_hud"] -= f
+    if LIBRE["t_hud"] <= 0:
+        LIBRE["t_hud"] = 90.0
+        try:
+            dd = defis_verifier()
+            LIBRE["hud_defis"] = [(texte_defi(x), dd["progres"].get(x["id"], 0), x["cible"]) for x in dd["liste"]
+                                  if x["type"] in DEFIS_EXPLO and x["id"] not in dd["valides"]]
+        except Exception:
+            LIBRE["hud_defis"] = []
     # ----- terrain
-    for cx in range(max(0, cam_x // PARC_CH), min(PARC_NC - 1, (cam_x + LARGEUR) // PARC_CH) + 1):
-        for cy in range(max(0, cam_y // PARC_CH), min(PARC_NC - 1, (cam_y + HAUTEUR) // PARC_CH) + 1):
-            surf = PARC["surf"].get((cx, cy))
-            px, py = cx * PARC_CH - cam_x, cy * PARC_CH - cam_y
-            if surf is not None:
-                ecran.blit(surf, (px, py))
-            else:
-                ecran.fill(_PC_HERBE, (px, py, PARC_CH, PARC_CH))
+    _libre_terrain(vue)
     # ----- objets cachés : ils scintillent quand on s'approche
     for ch in LIBRE["caches"].values():
-        sx, sy = int(ch["x"] - cam_x), int(ch["y"] - cam_y)
+        sx, sy = _vue_pos(vue, ch["x"], ch["y"])
         if sx < -80 or sx > LARGEUR + 80 or sy < -80 or sy > HAUTEUR + 80:
             continue
         d = math.hypot(ch["x"] - PARC["x"], ch["y"] - PARC["y"])
@@ -3014,38 +3342,44 @@ def jouer_libre():
             pts = [(sx + math.cos(rot + k * math.pi / 2) * r, sy + math.sin(rot + k * math.pi / 2) * r) for k in range(4)]
             pygame.draw.polygon(ecran, coul, pts)
             pygame.draw.polygon(ecran, BLANC_NEON, pts, 2)
+    # ----- lieux secrets
+    for lieu in LIBRE["lieux"].values():
+        sx, sy = _vue_pos(vue, lieu["x"], lieu["y"])
+        if sx < -100 or sx > LARGEUR + 100 or sy < -100 or sy > HAUTEUR + 100:
+            continue
+        _libre_dessiner_lieu(lieu, sx, sy, t_ms, math.hypot(lieu["x"] - PARC["x"], lieu["y"] - PARC["y"]), lieu["cle"] in LIBRE["trouves"], delta)
     # ----- gens assis, debout, qui discutent ou admirent le paysage
     for liste in LIBRE["figs"].values():
         for g in liste:
-            sx, sy = int(g["x"] - cam_x), int(g["y"] - cam_y)
+            sx, sy = _vue_pos(vue, g["x"], g["y"])
             if -30 < sx < LARGEUR + 30 and -30 < sy < HAUTEUR + 30:
                 regard = g["regard0"] + 0.35 * math.sin(t_ms / 900.0 + g["phase"])
-                _libre_dessiner_pieton(sx, sy, g["ang"], g["coul"], 0.0, False, False, g["pose"], g["acc"], regard)
+                _libre_dessiner_pieton(sx, sy, g["ang"] + delta, g["coul"], 0.0, False, False, g["pose"], g["acc"], regard)
     # ----- voitures
     visibles = []
     for c in LIBRE["voitures"]:
-        sx, sy = int(c["x"] - cam_x), int(c["y"] - cam_y)
+        sx, sy = _vue_pos(vue, c["x"], c["y"])
         if sx < -100 or sx > LARGEUR + 100 or sy < -100 or sy > HAUTEUR + 100:
             continue
-        s = _libre_sprite(c["coul"], c["ang"])
+        s = _libre_sprite(c["coul"], c["ang"] + delta)
         ecran.blit(s, (sx - s.get_width() // 2, sy - s.get_height() // 2))
         visibles.append((c, sx, sy))
     # ----- passants et PNJ
     for p in LIBRE["passants"]:
-        sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
+        sx, sy = _vue_pos(vue, p["x"], p["y"])
         if -30 < sx < LARGEUR + 30 and -30 < sy < HAUTEUR + 30:
             immobile = p["pause"] > 0 and p["ecart"] <= 0
             regard = (p["regard0"] + 0.6 * math.sin(t_ms / 700.0 + p["phase"])) if immobile else 0.0
-            _libre_dessiner_pieton(sx, sy, p["ang"], p["coul"], p["phase"], not immobile, False, "debout", p["acc"], regard)
+            _libre_dessiner_pieton(sx, sy, p["ang"] + delta, p["coul"], p["phase"], not immobile, False, "debout", p["acc"], regard)
     for k, p in LIBRE["pnj"].items():
-        sx, sy = int(p["x"] - cam_x), int(p["y"] - cam_y)
+        sx, sy = _vue_pos(vue, p["x"], p["y"])
         if not (-60 < sx < LARGEUR + 60 and -80 < sy < HAUTEUR + 60):
             continue
         d = math.hypot(p["x"] - PARC["x"], p["y"] - PARC["y"])
         if d < 220:                                                      # le PNJ se tourne vers le joueur
             p["ang"] = _libre_vers(p["ang"], math.atan2(PARC["y"] - p["y"], PARC["x"] - p["x"]), 0.08)
         nom, vest, _l = _LIBRE_PNJ[p["idx"]]
-        _libre_dessiner_pieton(sx, sy, p["ang"], vest, 0.0, False, True)
+        _libre_dessiner_pieton(sx, sy, p["ang"] + delta, vest, 0.0, False, True)
         bob = int(3 * math.sin(t_ms / 260.0 + k[0]))
         col = (120, 120, 140) if p["parle"] else JAUNE_CYBER
         pygame.draw.polygon(ecran, col, [(sx, sy - 30 + bob), (sx + 6, sy - 24 + bob), (sx, sy - 18 + bob), (sx - 6, sy - 24 + bob)])
@@ -3054,7 +3388,7 @@ def jouer_libre():
             ecran.blit(tn, (sx - tn.get_width() // 2, sy - 52))
     # ----- le joueur à pied
     if voit is None:
-        jsx, jsy = int(PARC["x"] - cam_x), int(PARC["y"] - cam_y)
+        jsx, jsy = _vue_pos(vue, PARC["x"], PARC["y"])
         pygame.draw.ellipse(ecran, (2, 4, 12), (jsx - 18, jsy + 8, 36, 14))
         if MODE_GRAPHIQUE == "REALISTE":
             img = img_joueur_droite if PARC["face"] else img_joueur_gauche
@@ -3063,7 +3397,7 @@ def jouer_libre():
             pygame.draw.rect(ecran, VERT_FLUO, (jsx - 16, jsy - 16, 32, 32))
     # ----- phares et feux arrière
     for c, sx, sy in visibles:
-        hx, hy = math.cos(c["ang"]), math.sin(c["ang"])
+        hx, hy = math.cos(c["ang"] + delta), math.sin(c["ang"] + delta)
         _px_halo(ecran, sx + hx * 70, sy + hy * 70, (150, 138, 100), 54)
         _px_halo(ecran, sx - hx * 44, sy - hy * 44, (110, 10, 24), 26)
     # ----- éclat quand on trouve un objet caché
@@ -3072,8 +3406,8 @@ def jouer_libre():
         if k >= 1.0:
             LIBRE["fx"].remove(e)
             continue
-        coul = (0, 235, 255) if e[3] == "puce" else (255, 200, 60)
-        pygame.draw.circle(ecran, tuple(int(c * (1 - k)) for c in coul), (int(e[0] - cam_x), int(e[1] - cam_y)), int(14 + 90 * k), 3)
+        coul = {"puce": (0, 235, 255), "cle": (255, 200, 60), "lieu": (255, 80, 210)}.get(e[3], (255, 200, 60))
+        pygame.draw.circle(ecran, tuple(int(c * (1 - k)) for c in coul), _vue_pos(vue, e[0], e[1]), int(14 + 90 * k), 3)
     # ----- bulle de dialogue
     d = LIBRE["dial"]
     if d is not None:
@@ -3085,8 +3419,9 @@ def jouer_libre():
             lignes = _libre_wrap(d["txt"], police_petite, 340)
             w = max([police_petite.size(l)[0] for l in lignes] + [police_petite.size(tr(nom))[0]]) + 28
             h = 34 + 24 * len(lignes) + 8
-            bx = int(min(max(p["x"] - cam_x - w // 2, 10), LARGEUR - w - 10))
-            by = int(max(10, p["y"] - cam_y - 64 - h))
+            psx, psy = _vue_pos(vue, p["x"], p["y"])
+            bx = int(min(max(psx - w // 2, 10), LARGEUR - w - 10))
+            by = int(max(10, psy - 64 - h))
             pygame.draw.rect(ecran, (8, 10, 22), (bx, by, w, h), border_radius=12)
             pygame.draw.rect(ecran, CYAN_NEON, (bx, by, w, h), 2, border_radius=12)
             ecran.blit(rendu_texte(police_petite, nom, True, JAUNE_CYBER), (bx + 14, by + 8))
@@ -3096,16 +3431,27 @@ def jouer_libre():
     mx0 = 24 if rect_bouton_pause.centerx > LARGEUR // 2 else LARGEUR - _PC_MINI - 24
     if PARC["mini"] is not None:
         ecran.blit(PARC["mini"], (mx0, 24))
-        k = _PC_MINI / PARC_MONDE
-        pygame.draw.circle(ecran, ROUGE_ALERTE, (mx0 + int(PARC["x"] * k), 24 + int(PARC["y"] * k)), 4)
-    n_p = sum(1 for k in LIBRE["trouves"] if k[0] == "p")
-    n_c = sum(1 for k in LIBRE["trouves"] if k[0] == "c")
-    th = rendu_texte(police_petite, "PUCES : %d    CLÉS NÉON : %d" % (n_p, n_c), True, CYAN_NEON)
+        kk = _PC_MINI / PARC_MONDE
+        for cle_t in LIBRE["trouves"]:                                   # lieux secrets découverts : petites étoiles sur la carte
+            if cle_t[0] == "l":
+                _l, zx_, zy_ = cle_t.split(":")
+                lieu_ = _libre_lieu_def(int(zx_), int(zy_))
+                if lieu_ is not None:
+                    pygame.draw.circle(ecran, (255, 220, 60), (mx0 + int(lieu_["x"] * kk), 24 + int(lieu_["y"] * kk)), 3)
+        mpx, mpy = mx0 + int(PARC["x"] * kk), 24 + int(PARC["y"] * kk)
+        pygame.draw.circle(ecran, ROUGE_ALERTE, (mpx, mpy), 4)
+        if voit is not None:                                             # petit trait : le sens de la voiture sur la carte
+            pygame.draw.line(ecran, ROUGE_ALERTE, (mpx, mpy), (mpx + int(math.cos(voit["ang"]) * 11), mpy + int(math.sin(voit["ang"]) * 11)), 2)
+    n_l = sum(1 for k in LIBRE["trouves"] if k[0] == "l")
+    th = rendu_texte(police_petite, "PUCES : %d   CLÉS : %d   LIEUX : %d" % (LIBRE["totaux"]["p"], LIBRE["totaux"]["c"], n_l), True, CYAN_NEON)
     ecran.blit(th, (mx0, 24 + _PC_MINI + 8))
+    for i_d, (txt_d, p_d, c_d) in enumerate(LIBRE["hud_defis"][:2]):    # défis de découverte en cours
+        tdf = rendu_texte(police_petite, "DÉFI  %s : %d/%d" % (txt_d, p_d, c_d), True, JAUNE_CYBER)
+        ecran.blit(tdf, (mx0, 24 + _PC_MINI + 34 + i_d * 24))
     # ----- commandes : joystick à pied ; volant et pédales en voiture
     bouton_neon(rect_bouton_pause, ROUGE_ALERTE, "X", police_bouton)
     if voit is not None:
-        _libre_dessiner_volant(JOY_CENTRE_X, JOY_CENTRE_Y, JOY_RAYON_SOCLE - 5, LIBRE["volant"] * LIBRE_VOLANT_MAX)
+        _libre_dessiner_volant(JOY_CENTRE_X, JOY_CENTRE_Y, int(JOY_RAYON_SOCLE * 1.32), LIBRE["volant"] * LIBRE_VOLANT_MAX)
         frein_r, gaz_r = _libre_pedales()
         _libre_dessiner_pedale(frein_r, ROUGE_ALERTE, LIBRE["frein"] > 0.3, "FREIN", False)
         _libre_dessiner_pedale(gaz_r, VERT_FLUO, LIBRE["gaz"] > 0.3, "GAZ", True)
@@ -3125,6 +3471,9 @@ def jouer_libre():
             else:
                 _libre_bouton_action(BX, BY, BR, JAUNE_CYBER, _ico_parler, "PARLER")
     # ----- message
+    if t_ms >= LIBRE["msg_t"] and LIBRE["file_msg"]:
+        txt_f, ms_f = LIBRE["file_msg"].pop(0)
+        LIBRE["msg"], LIBRE["msg_t"] = txt_f, t_ms + ms_f
     if LIBRE["msg"] and t_ms < LIBRE["msg_t"]:
         tm = rendu_texte(police_jeu, LIBRE["msg"], True, BLANC_NEON)
         r = tm.get_rect(center=(LARGEUR // 2, HAUTEUR - 130 if voit is not None else 90)).inflate(40, 16)
@@ -11889,7 +12238,7 @@ SKINS_ANIMES = ("arcenciel", "flex_pulse")      # couleurs qui changent en conti
 ARTICLES_NIVEAUX = {a["cle"]: a for a in BOUTIQUE_ARTICLES if "cle" in a}
 
 DEFIS_VIDE = {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": False, "completes": 0, "serie": 0,
-              "diff": 3, "precedents": []}
+              "diff": 3, "precedents": [], "v": 2}
 BOUTIQUE = {"pieces": 0, "niveaux": {}, "skins": ["cyan"], "skin_actif": "cyan", "faits": [], "etoiles": {},
             "defis": dict(DEFIS_VIDE), "santa_fait": False, "skin_noel": False, "skin_noel_actif": False, "persos": []}
 STATS = {"bouclier": 0, "cadence": 8, "degats": 1.0, "perfo": 0, "hack": 1.0, "potion": 0, "chrono": 0,
@@ -12176,10 +12525,18 @@ DEFIS_MODELES = {
     "total_etoiles": (6, 15, 1, 8, 0),
     "piece_unique": (150, 400, 50, 0.2, 20),
     "drones_mission": (15, 40, 5, 3, 0),
+    # défis de découverte : ils avancent dans le Parc, quand on trouve des puces, des clés ou des lieux secrets
+    "puces":      (3, 6, 1, 18, 0),
+    "cles":       (1, 2, 1, 70, 0),
+    "lieux":      (1, 3, 1, 50, 0),
+    "decouvertes": (4, 8, 1, 14, 0),
 }
+DEFIS_EXPLO = ("puces", "cles", "lieux", "decouvertes")
+DEFIS_NOTIFS = []                       # défis réussis dans le Parc (affichés là-bas)
 DEFIS_UNIQUES = ("haut_niveau", "piece_unique", "drones_mission")      # défis à réussir en une seule mission (objectif = 1)
 DEFIS_MAX = {"missions": 15, "drones": 300, "boss": 5, "pieces": 2800, "rapides": 8, "serie": 6,
-             "total_etoiles": 30, "haut_niveau": 999, "piece_unique": 640, "drones_mission": 90}
+             "total_etoiles": 30, "haut_niveau": 999, "piece_unique": 640, "drones_mission": 90,
+             "puces": 10, "cles": 3, "lieux": 4, "decouvertes": 12}
 DEFIS_DIFF_MAX = 10          # difficulté de 1 à 10 ; elle monte quand le joueur réussit tout, baisse quand il réussit peu
 
 
@@ -12211,13 +12568,21 @@ def texte_defi(defi):
         return f"Gagne {n} pièces en une seule mission"
     if k == "drones_mission":
         return f"Détruis {n} drones en une seule mission"
+    if k == "puces":
+        return f"Trouve {n} puce{'s' if n > 1 else ''} de données dans le Parc"
+    if k == "cles":
+        return f"Trouve {n} clé{'s' if n > 1 else ''} néon dans le Parc"
+    if k == "lieux":
+        return f"Découvre {n} lieu{'x' if n > 1 else ''} secret{'s' if n > 1 else ''} dans le Parc"
+    if k == "decouvertes":
+        return f"Trouve {n} objets cachés ou lieux secrets"
     return "Défi"
 
 
 def _defis_depuis_sauvegarde(dd):
     """Relit les défis d'une sauvegarde en vérifiant chaque valeur."""
     d = {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": False, "completes": 0, "serie": 0,
-         "diff": 3, "precedents": []}
+         "diff": 3, "precedents": [], "v": 1}
     if not isinstance(dd, dict):
         return d
     try:
@@ -12234,9 +12599,10 @@ def _defis_depuis_sauvegarde(dd):
         d["serie"] = max(0, int(dd.get("serie", 0)))
         d["diff"] = max(1, min(DEFIS_DIFF_MAX, int(dd.get("diff", 3))))
         d["precedents"] = [k for k in dd.get("precedents", []) if k in DEFIS_MODELES]
+        d["v"] = max(1, min(2, int(dd.get("v", 1))))
     except Exception:
         return {"semaine": 0, "liste": [], "progres": {}, "valides": [], "bonus": False, "completes": 0, "serie": 0,
-                "diff": 3, "precedents": []}
+                "diff": 3, "precedents": [], "v": 1}
     return d
 
 
@@ -12259,12 +12625,17 @@ def generer_defis(semaine, diff=3, precedents=()):
     types = list(DEFIS_MODELES.keys())
     if avance < 4:                       # pas encore de boss atteignable : pas de défi boss
         types.remove("boss")
-    nouveaux = [k for k in types if k not in precedents]
-    if len(nouveaux) >= DEFIS_NB:
-        types = nouveaux
-    rng.shuffle(types)
+    explo = [k for k in types if k in DEFIS_EXPLO]
+    autres = [k for k in types if k not in DEFIS_EXPLO]
+    rng.shuffle(explo)
+    rng.shuffle(autres)
+    explo.sort(key=lambda k: k in precedents)            # on évite de répéter les types de la semaine d'avant
+    autres.sort(key=lambda k: k in precedents)
+    n_explo = 1 if rng.random() < 0.55 else 2            # chaque semaine : 1 ou 2 défis à faire dans le Parc
+    choisis = explo[:n_explo] + autres[:DEFIS_NB - n_explo]
+    rng.shuffle(choisis)
     liste = []
-    for k in types[:DEFIS_NB]:
+    for k in choisis:
         lo, hi, pas, par_unite, fixe = DEFIS_MODELES[k]
         n = rng.randrange(lo, hi + 1, pas)
         if k == "haut_niveau":
@@ -12280,6 +12651,15 @@ def generer_defis(semaine, diff=3, precedents=()):
     return liste
 
 
+def _defi_exploration(semaine, diff):
+    """Un défi de découverte (utilisé pour ajouter les nouveaux défis à une semaine déjà commencée)."""
+    rng = random.Random(semaine * 6151 + 29)
+    k = rng.choice(DEFIS_EXPLO)
+    lo, hi, pas, par_unite, fixe = DEFIS_MODELES[k]
+    n = max(1, min(DEFIS_MAX[k], int(round(rng.randrange(lo, hi + 1, pas) * (0.75 + 0.15 * (diff - 1)) / pas)) * pas))
+    return {"id": k, "type": k, "cible": n, "recomp": max(10, int((fixe + n * par_unite) * (1 + 0.04 * (diff - 3))))}
+
+
 def defis_verifier():
     """Retourne les défis de la semaine en cours (en les renouvelant quand une nouvelle semaine commence)."""
     d = BOUTIQUE["defis"]
@@ -12292,24 +12672,41 @@ def defis_verifier():
             elif faits <= 1:
                 d["diff"] = max(1, d["diff"] - 1)                     # presque rien de réussi : un peu plus facile
             d["precedents"] = [x["type"] for x in d["liste"]]
-        d.update(semaine=sem, liste=generer_defis(sem, d["diff"], d["precedents"]), progres={}, valides=[], bonus=False, serie=0)
+        d.update(semaine=sem, liste=generer_defis(sem, d["diff"], d["precedents"]), progres={}, valides=[], bonus=False, serie=0, v=2)
+        sauvegarder_boutique()
+    if d["liste"] and d.get("v", 1) < 2:                 # semaine déjà commencée avant les défis de découverte : on en ajoute un
+        d["v"] = 2
+        if not any(x["type"] in DEFIS_EXPLO for x in d["liste"]):
+            for i in range(len(d["liste"]) - 1, -1, -1):
+                x = d["liste"][i]
+                if x["id"] not in d["valides"] and d["progres"].get(x["id"], 0) == 0:
+                    d["liste"][i] = _defi_exploration(d["semaine"], d["diff"])
+                    break
         sauvegarder_boutique()
     return d
+
+
+def _notif_defi(texte, gain):
+    """En mission : listé sur l'écran de fin. Dans le Parc : annoncé à l'écran."""
+    if etat_actuel == ETAT_JEU:
+        MISSION["defis_ok"].append((texte, gain))
+    else:
+        DEFIS_NOTIFS.append((texte, gain))
 
 
 def _valider_defi(d, defi):
     d["valides"].append(defi["id"])
     BOUTIQUE["pieces"] += defi["recomp"]
-    MISSION["defis_ok"].append((texte_defi(defi), defi["recomp"]))
+    _notif_defi(texte_defi(defi), defi["recomp"])
     if len(d["valides"]) >= len(d["liste"]) and not d["bonus"]:
         d["bonus"] = True
         d["completes"] += 1
         b = bonus_defis(d)
         BOUTIQUE["pieces"] += b
-        MISSION["defis_ok"].append(("BONUS SEMAINE COMPLÈTE", b))
+        _notif_defi("BONUS SEMAINE COMPLÈTE", b)
         if d["completes"] >= DEFIS_SEMAINES_CHAMPION and "champion" not in BOUTIQUE["skins"]:
             BOUTIQUE["skins"].append("champion")
-            MISSION["defis_ok"].append(("SKIN CHAMPION FLEX DÉBLOQUÉ", 0))
+            _notif_defi("SKIN CHAMPION FLEX DÉBLOQUÉ", 0)
 
 
 def defis_evenement(victoire, r):
@@ -12345,6 +12742,29 @@ def defis_evenement(victoire, r):
         d["progres"][defi["id"]] = min(p, objectif)
         if d["progres"][defi["id"]] >= objectif:
             _valider_defi(d, defi)
+
+
+def defis_decouverte(genre):
+    """Appelée dans le Parc quand on trouve une puce ('puce'), une clé ('cle') ou un lieu secret ('lieu').
+    Retourne (défis réussis [(texte, récompense)], texte de progression du défi concerné)."""
+    d = defis_verifier()
+    suivi = ""
+    for defi in d["liste"]:
+        if defi["id"] in d["valides"]:
+            continue
+        k = defi["type"]
+        if not ((k == "puces" and genre == "puce") or (k == "cles" and genre == "cle") or (k == "lieux" and genre == "lieu") or k == "decouvertes"):
+            continue
+        p = min(defi["cible"], d["progres"].get(defi["id"], 0) + 1)
+        d["progres"][defi["id"]] = p
+        if not suivi or k != "decouvertes":
+            suivi = f"DÉFI : {p}/{defi['cible']}  ·  {texte_defi(defi)}"
+        if p >= defi["cible"]:
+            _valider_defi(d, defi)
+    sauvegarder_boutique()
+    gagnes = list(DEFIS_NOTIFS)
+    del DEFIS_NOTIFS[:]
+    return gagnes, suivi
 
 
 def traiter_tap_defis(x, y):
@@ -16205,10 +16625,18 @@ async def main():
                 ("reculer. Bouton SORTIR pour descendre", BLANC_NEON),
                 ("Les voitures contournent les places en rond", BLANC_NEON),
                 ("", BLANC_NEON),
-                ("OBJETS CACHÉS", VERT_FLUO),
-                ("Des puces de données et des clés néon", BLANC_NEON),
-                ("brillent quand tu t'approches. Les habitants", BLANC_NEON),
-                ("peuvent t'indiquer la direction !", BLANC_NEON),
+                ("TROUVAILLES ET LIEUX SECRETS", VERT_FLUO),
+                ("Puces de données et clés néon brillent", BLANC_NEON),
+                ("quand tu t'approches. Elles changent de", BLANC_NEON),
+                ("place chaque semaine ! Des lieux secrets", BLANC_NEON),
+                ("(grottes, bunkers, jardins...) t'attendent", BLANC_NEON),
+                ("aussi. Les habitants t'indiquent le chemin.", BLANC_NEON),
+                ("", BLANC_NEON),
+                ("DÉFIS DE DÉCOUVERTE", JAUNE_CYBER),
+                ("Chaque semaine, des défis te demandent de", BLANC_NEON),
+                ("trouver des puces, des clés ou des lieux", BLANC_NEON),
+                ("secrets dans le Parc. Retrouve-les dans", BLANC_NEON),
+                ("l'icône DÉFIS du menu, avec leur récompense.", BLANC_NEON),
                 ("", BLANC_NEON),
                 ("SUIVEZ-NOUS", ROSE_SYNTH),
                 ("Nos réseaux officiels sont en bas à gauche", BLANC_NEON),
