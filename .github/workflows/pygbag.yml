@@ -21,7 +21,24 @@ jobs:
           cp main.py game/
           cp $(ls *.png | grep -v '^pwa-') game/
           cp *.wav *.ogg game/
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pngquant
+      # Allege les copies publiees (les fichiers du depot restent intacts)
+      - name: Compresser musiques et images
+        run: |
+          rm -f game/noel_*.ogg game/noel_*.wav   # saison de Noel terminee : musiques non publiees
+          du -sh game
+          # musiques (gros .ogg) : mono, qualite legerement reduite ; on ne garde que si c'est plus petit
+          for f in game/*.ogg; do
+            [ $(stat -c%s "$f") -gt 150000 ] || continue
+            ffmpeg -loglevel error -y -i "$f" -vn -ac 1 -ar 32000 -c:a libvorbis -q:a 1 tmp.ogg
+            if [ $(stat -c%s tmp.ogg) -lt $(stat -c%s "$f") ]; then mv tmp.ogg "$f"; else rm tmp.ogg; fi
+          done
+          # grosses images : 256 couleurs, memes dimensions et transparence
+          for f in game/*.png; do
+            [ $(stat -c%s "$f") -gt 100000 ] || continue
+            pngquant --quality=65-95 --skip-if-larger --strip --force --output "$f" "$f" || true
+          done
+          du -sh game
       - run: pip install pygbag
       - run: python -m pygbag --ume_block 0 --build game
       - name: Ajouter la page admin et la fiche d'application
