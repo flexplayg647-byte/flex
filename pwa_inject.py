@@ -107,7 +107,7 @@ IMAGE = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHCAkIBgoJCAkMCwoMDxoRDw4ODx8WGBMaJSE
 
 CHARGEMENT = """
 <style>
-#flex-charge{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99000;overflow:hidden;pointer-events:none;
+#flex-charge{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483646;overflow:hidden;pointer-events:none;
   background:#05060f;color:#eaf0ff;font-family:Arial,Helvetica,sans-serif;text-align:center;
   display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .5s}
 #flex-charge .fond{position:absolute;left:-5%;top:-5%;width:110%;height:110%;object-fit:cover;opacity:.28;filter:blur(14px)}
