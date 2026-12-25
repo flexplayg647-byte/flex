@@ -6462,6 +6462,8 @@ def jouer_santa():
 
 # ---------- icône du menu (visible dès maintenant ; verrouillée avant le 25 décembre) ----------
 def dessiner_icone_santa():
+    if not BOUTIQUE.get("skin_noel"):      # saison terminée : icône gardée seulement pour porter/retirer le skin gagné
+        return
     cx, cy = rect_icone_santa.center
     dessiner_halo(cx, cy, 60, ROUGE_ALERTE, 0.45, 2)
     DRAW.circle(ecran, GRIS_HACKER, (cx, cy), 35)
@@ -9018,7 +9020,7 @@ _ecran_precoce()
 # ==================== AMBIANCE DE NOËL (1er décembre → 6 janvier) ====================
 # Musique : une playlist de 5 pistes qui s'enchaînent (la dernière est suivie de la première) à la place de la musique habituelle.
 # Décor : neige, guirlandes lumineuses, sapins décorés dans le solo (murs, toits de la ville) et dans le mode Devil (salle).
-NOEL_FORCE = None                  # None = automatique (période de Noël) ; True = toujours actif (pour tester) ; False = jamais
+NOEL_FORCE = False                 # saison terminée (remettre None l'an prochain) ; None = automatique (période de Noël) ; True = toujours actif (pour tester) ; False = jamais
 NOEL_PISTES = ["noel_1_silent_night", "noel_2_oh_xmas", "noel_3_winter_wind", "noel_4_wintery_loop", "noel_5_christmass"]
 _NOEL = {"i": 0, "joue": False, "dispo": True}
 _NOEL_CACHE = {"t": -99.0, "v": False}
@@ -16078,13 +16080,8 @@ async def main():
                 _ouvrir_install()
             elif rect_icone_devil.collidepoint(clic_x, clic_y):
                 lancer_transition(("devil",))
-            elif rect_icone_santa.collidepoint(clic_x, clic_y):
-                if BOUTIQUE.get("santa_fait"):
-                    SANTA["modal"] = True                              # mission déjà accomplie : plus de rejouer, on gère le skin
-                elif santa_disponible():
-                    lancer_transition(("santa",))
-                else:
-                    SANTA["toast_t"] = _time.time()                     # mission pas encore ouverte : petit message
+            elif rect_icone_santa.collidepoint(clic_x, clic_y) and BOUTIQUE.get("skin_noel"):
+                SANTA["modal"] = True                                  # saison terminée : on gère seulement le skin
             elif rect_icone_params.collidepoint(clic_x, clic_y):
                 lancer_transition(("params", ETAT_MENU))
         elif etat_actuel == ETAT_NIVEAUX and clic_detecte:
