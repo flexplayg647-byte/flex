@@ -1,5 +1,5 @@
 // Service worker de Flex Cyberpunk : mode hors ligne, installation, notifications.
-// Règle : internet d'abord (le joueur a toujours la dernière version) ; sans réseau ou réseau très lent, on utilise la copie gardée.
+// Règle : la copie gardée d'abord ; internet la met à jour en arrière-plan.
 var CACHE = "flex-v2";
 var HOTES = [self.location.host, "pygame-web.github.io", "www.gstatic.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com"];
 var EXCLUS = /(admin|supprimer-compte)\.html$|sw\.js$/;
@@ -56,24 +56,19 @@ self.addEventListener("fetch", function (e) {
     return;
   }
   var cle = cleDe(r);
+  // Copie gardée d'abord (démarrage immédiat, en ligne comme hors ligne),
+  // puis mise à jour en arrière-plan : la nouvelle version sert au lancement suivant.
+  var copie = caches.match(cle);
   var reseau = fetch(r).then(function (rep) {
     if (rep.status === 200 || rep.type === "opaque") {
       var double = rep.clone();
-      e.waitUntil(caches.open(CACHE).then(function (c) { return c.put(cle, double); }).catch(function () {}));
+      return caches.open(CACHE).then(function (c) { return c.put(cle, double); })
+        .catch(function () {}).then(function () { return rep; });
     }
     return rep;
   });
-  reseau.catch(function () {});
-  e.respondWith(new Promise(function (ok, ko) {
-    var fini = false;
-    var attente = setTimeout(function () {
-      caches.match(cle).then(function (c) { if (c && !fini) { fini = true; ok(c); } });
-    }, 7000);
-    reseau.then(function (rep) { if (!fini) { fini = true; clearTimeout(attente); ok(rep); } }, function (err) {
-      clearTimeout(attente);
-      caches.match(cle).then(function (c) { if (!fini) { fini = true; if (c) { ok(c); } else { ko(err); } } });
-    });
-  }));
+  e.waitUntil(reseau.catch(function () {}));
+  e.respondWith(copie.then(function (c) { return c || reseau; }));
 });
 
 // La page envoie la liste de tout ce qu'elle a chargé : on s'assure que tout est gardé pour le hors ligne.
