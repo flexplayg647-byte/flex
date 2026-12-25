@@ -8313,6 +8313,7 @@ async def _ecran_connexion_interne():
     ROSE, CYAN, BLANC, GRIS = (255, 0, 170), (0, 190, 255), (240, 245, 255), (140, 150, 170)
     etat, t_etat, t0, dernier = ("out_push" if PAR.pop("deconnexion", False) else "menu"), _time.time(), _time.time(), 0.0
     lance = False
+    auto = False          # session Google déjà mémorisée : on entre sans rien demander
     erreur_txt = ""
     horloge = pygame.time.Clock()
     while True:
@@ -8331,7 +8332,15 @@ async def _ecran_connexion_interne():
             if not pret:
                 message, boutons = "Chargement du service de connexion...", [("Jouer sans compte", "guest", CYAN)]
             elif uid:
-                message, boutons = "Connecté : " + nom, [("Continuer", "go", ROSE), ("Se déconnecter", "out", CYAN)]
+                # connexion automatique ; pour changer de compte : Paramètres > Se déconnecter
+                auto, lance, etat, t_etat = True, False, "pull", now
+                message = "Connecté : " + nom
+                try:
+                    if not _pfs.window.navigator.onLine:      # hors ligne : rien à synchroniser
+                        _CLOUD["mode"] = "user"
+                        return
+                except Exception:
+                    pass
             else:
                 message = _MSG_ERREURS.get(err, err) if err else "Connecte-toi pour garder ta progression sur tous tes téléphones"
                 boutons = [("Se connecter avec Google", "google", ROSE), ("Jouer sans compte", "guest", CYAN)]
@@ -8355,6 +8364,9 @@ async def _ecran_connexion_interne():
                         _CLOUD["mode"] = "user"
                         return
                 elif cs == "error" or now - t_etat > 12:
+                    if auto:                       # joueur déjà connu : on ne le retient pas
+                        _CLOUD["mode"] = "user"
+                        return
                     erreur_txt = _MSG_ERREURS.get(err, err or "délai dépassé")
                     etat = "erreur"
         elif etat == "erreur":
