@@ -1,6 +1,6 @@
 """Prépare l'application Android : met le moteur Python DANS l'application, puis vérifie
 que le jeu démarre sans aucun accès à Internet.  Usage : python app_prep.py www"""
-import mimetypes, os, sys, time, urllib.request
+import mimetypes, os, re, sys, time, urllib.request
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from playwright.sync_api import sync_playwright
@@ -28,7 +28,20 @@ def telecharger(chemin):
 for f in WWW.glob("*.tar.gz"):
     f.rename(f.with_name(f.name[:-3] + ".bin"))
 index = WWW / "index.html"
-index.write_bytes(reecrire(index.read_bytes()).replace(b".tar.gz", b".tar.bin"))
+page_html = reecrire(index.read_bytes()).replace(b".tar.gz", b".tar.bin")
+# Le moteur fabrique certaines adresses Internet pendant l'exécution : on les redirige vers l'application
+REDIRIGER = ("""<script>(function(){var a=%r,b=%r;
+function r(u){return typeof u==="string"&&u.indexOf(a)===0?b+u.slice(a.length):u;}
+var f=window.fetch;window.fetch=function(u,o){
+ if(u&&u.url){var n=r(u.url);if(n!==u.url){u=new Request(n,u);}}else{u=r(String(u));}
+ return f.call(window,u,o);};
+var x=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(){
+ var t=[].slice.call(arguments);t[1]=r(String(t[1]));return x.apply(this,t);};
+})();</script>""" % (CDN, LOCAL)).encode()
+page_html, n = re.subn(rb"<head[^>]*>", lambda m: m.group(0) + REDIRIGER, page_html, count=1, flags=re.I)
+if not n:
+    page_html = REDIRIGER + page_html
+index.write_bytes(page_html)
 
 
 def essai(navigateur, telechargement):
@@ -41,7 +54,7 @@ def essai(navigateur, telechargement):
         if u.netloc != "app.flexplay":
             journal.append("bloqué (Internet) : " + route.request.url)
             return route.abort()
-        nom = unquote(u.path).lstrip("/") or "index.html"
+        nom = re.sub("/+", "/", unquote(u.path)).lstrip("/") or "index.html"
         fichier = WWW / nom
         if nom.endswith("/"):
             fichier = fichier / "index.html"
