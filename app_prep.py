@@ -47,7 +47,11 @@ try{Element.prototype.requestFullscreen=ok;}catch(e){}
 function plug(){return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.FirebaseAuthentication;}
 window.flexGoogle=function(auth){
  if(!plug()){return Promise.reject({code:"auth/plugin-absent"});}
- return plug().signInWithGoogle({skipNativeAuth:true}).then(function(res){
+ function essai(moderne){return plug().signInWithGoogle({skipNativeAuth:true,useCredentialManager:moderne});}
+ /* certains téléphones n'ont pas le "Credential Manager" : on repasse par la méthode classique */
+ return essai(true).catch(function(e){
+  if(/credential/i.test(String(e&&e.message))){return essai(false);}
+  throw e;}).then(function(res){
   return auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(res.credential.idToken));});};
 window.flexGoogleOut=function(){if(plug()){plug().signOut().catch(function(){});}};
 })();</script>""" % (CDN, LOCAL)).encode()
