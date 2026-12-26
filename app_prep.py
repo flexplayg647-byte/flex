@@ -37,6 +37,12 @@ var f=window.fetch;window.fetch=function(u,o){
  return f.call(window,u,o);};
 var x=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(){
  var t=[].slice.call(arguments);t[1]=r(String(t[1]));return x.apply(this,t);};
+/* application Android : ces fonctions du navigateur y sont refusées, inutile d'afficher une fenêtre */
+var al=window.alert;window.alert=function(m){
+ if(String(m).indexOf("Rejection occurred")===0){console.log(m);return;}return al.call(window,m);};
+var ok=function(){return Promise.resolve();};
+try{if(screen.orientation){screen.orientation.lock=ok;}}catch(e){}
+try{Element.prototype.requestFullscreen=ok;}catch(e){}
 })();</script>""" % (CDN, LOCAL)).encode()
 page_html, n = re.subn(rb"<head[^>]*>", lambda m: m.group(0) + REDIRIGER, page_html, count=1, flags=re.I)
 if not n:
