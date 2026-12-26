@@ -432,6 +432,12 @@ function chargerProfils(){
     ST.prof={ok:true};
   }).catch(function(){ST.prof={ok:false};});
 }
+/* date où le joueur a vraiment joué (tj) ; sinon, ou si l'horloge du téléphone est aberrante, date de réception */
+function dateJeu(x){
+  var envoi=x.t.toDate(),j=x.tj;
+  if(typeof j==="number"&&j<=envoi.getTime()+600000&&j>=envoi.getTime()-90*86400000){return new Date(j);}
+  return envoi;
+}
 function lireEvenements(max){
   var depuis=firebase.firestore.Timestamp.fromDate(new Date(Date.now()-30*86400000));
   var out=[],last=null,tronque=false;
@@ -441,12 +447,12 @@ function lireEvenements(max){
     if(last){q=q.startAfter(last);}
     return q.limit(n).get().then(function(snap){
       ST.lect+=snap.size;
-      snap.forEach(function(d){var x=d.data();if(x.t){out.push({t:x.t.toDate(),type:x.type,lvl:x.lvl||0,vid:x.vid,uid:x.uid});}});
+      snap.forEach(function(d){var x=d.data();if(x.t){out.push({t:dateJeu(x),type:x.type,lvl:x.lvl||0,vid:x.vid,uid:x.uid});}});
       last=snap.docs[snap.docs.length-1];
       if(snap.size>=n){if(out.length>=max){tronque=true;return;}return page();}
     });
   }
-  return page().then(function(){return {ev:out,tronque:tronque};});
+  return page().then(function(){out.sort(function(a,b){return b.t-a.t;});return {ev:out,tronque:tronque};});
 }
 
 /* --- revenus : le serveur de licences peut renvoyer des ventes incomplètes (paiement abandonné, sans client ni montant) */
