@@ -1,0 +1,109 @@
+{
+  "project_info": {
+    "project_number": "62235176856",
+    "firebase_url": "https://flex-cyberpunk-c49e8-default-rtdb.firebaseio.com",
+    "project_id": "flex-cyberpunk-c49e8",
+    "storage_bucket": "flex-cyberpunk-c49e8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:62235176856:android:075e2288d445d26b3645ed",
+        "android_client_info": {
+          "package_name": "com.flexplay.cyberpunk"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "62235176856-gkbdv4a6fngav3mr08ti0p04moqdsig7.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.flexplay.cyberpunk",
+            "certificate_hash": "99c407c0f34644011218a89b41bb7535ce02ee50"
+          }
+        },
+        {
+          "client_id": "62235176856-jimmmh6d41djba324p0tadntbgjigs92.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.flexplay.cyberpunk",
+            "certificate_hash": "49b64dbb8fc1171881b67f61020190fd27823a16"
+          }
+        },
+        {
+          "client_id": "62235176856-ptkcb4fj69vufpig1ei0r7a1sopd8nj0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.flexplay.cyberpunk",
+            "certificate_hash": "cb23be111da18fcafd10d0b63b5ab16b324520ac"
+          }
+        },
+        {
+          "client_id": "62235176856-q5rrpl1nolq4mcbu0i1ggh92vd9hgqrb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.flexplay.cyberpunk",
+            "certificate_hash": "1d34e13d56301d6c9c049d54a2a5105ce6319acd"
+          }
+        },
+        {
+          "client_id": "62235176856-53jh8fo3sb6t1ni6cvf9cgeu896iagmt.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDcT6o3x6n0LZ4URSoDoMr9rARMg7BrYdg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "62235176856-53jh8fo3sb6t1ni6cvf9cgeu896iagmt.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:62235176856:android:302a625d7bf5cdc73645ed",
+        "android_client_info": {
+          "package_name": "com.flexplay.cyberpunk.test"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "62235176856-qu2onq56p5ctts14brbt88usk3ug7m6d.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.flexplay.cyberpunk.test",
+            "certificate_hash": "867401947eeadf19f1a8d71e32b5031823ae00e6"
+          }
+        },
+        {
+          "client_id": "62235176856-53jh8fo3sb6t1ni6cvf9cgeu896iagmt.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDcT6o3x6n0LZ4URSoDoMr9rARMg7BrYdg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "62235176856-53jh8fo3sb6t1ni6cvf9cgeu896iagmt.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

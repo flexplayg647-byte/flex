@@ -43,6 +43,13 @@ var al=window.alert;window.alert=function(m){
 var ok=function(){return Promise.resolve();};
 try{if(screen.orientation){screen.orientation.lock=ok;}}catch(e){}
 try{Element.prototype.requestFullscreen=ok;}catch(e){}
+/* connexion Google native (la fenêtre Google du web ne marche pas dans une application) */
+function plug(){return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.FirebaseAuthentication;}
+window.flexGoogle=function(auth){
+ if(!plug()){return Promise.reject({code:"auth/plugin-absent"});}
+ return plug().signInWithGoogle({skipNativeAuth:true}).then(function(res){
+  return auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(res.credential.idToken));});};
+window.flexGoogleOut=function(){if(plug()){plug().signOut().catch(function(){});}};
 })();</script>""" % (CDN, LOCAL)).encode()
 page_html, n = re.subn(rb"<head[^>]*>", lambda m: m.group(0) + REDIRIGER, page_html, count=1, flags=re.I)
 if not n:
