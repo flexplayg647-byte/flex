@@ -1,0 +1,79 @@
+name: Flex Android (test)
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Preparer le jeu (main.py + images + sons uniquement)
+        run: |
+          mkdir game
+          cp main.py game/
+          cp $(ls *.png | grep -v '^pwa-') game/
+          cp *.wav *.ogg game/
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pngquant
+      # Allege les copies publiees (les fichiers du depot restent intacts)
+      - name: Compresser musiques et images
+        run: |
+          rm -f game/noel_*.ogg game/noel_*.wav   # saison de Noel terminee : musiques non publiees
+          du -sh game
+          # musiques (gros .ogg) : mono, qualite legerement reduite ; on ne garde que si c'est plus petit
+          for f in game/*.ogg; do
+            [ $(stat -c%s "$f") -gt 150000 ] || continue
+            ffmpeg -loglevel error -y -i "$f" -vn -ac 1 -ar 32000 -c:a libvorbis -q:a 1 tmp.ogg
+            if [ $(stat -c%s tmp.ogg) -lt $(stat -c%s "$f") ]; then mv tmp.ogg "$f"; else rm tmp.ogg; fi
+          done
+          # grosses images : 256 couleurs, memes dimensions et transparence
+          for f in game/*.png; do
+            [ $(stat -c%s "$f") -gt 100000 ] || continue
+            pngquant --quality=65-95 --skip-if-larger --strip --force --output "$f" "$f" || true
+          done
+          du -sh game
+      - run: pip install pygbag
+      - run: python -m pygbag --ume_block 0 --build game
+      - name: Preparer les fichiers de l'application
+        run: |
+          cp -r game/build/web www
+          cp manifest.webmanifest controls.js notifs.js pwa-icon-192.png www/
+          python pwa_inject.py www
+      - name: Mettre le moteur Python dans l'application et verifier sans Internet
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python app_prep.py www
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-essai
+          path: essai_*.png
+          if-no-files-found: ignore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Creer l'application Android (Capacitor)
+        run: |
+          mkdir app && mv www app/www && cd app
+          cat > package.json <<'JSON'
+          { "name": "flex-app", "version": "1.0.0", "private": true }
+          JSON
+          cat > capacitor.config.json <<'JSON'
+          { "appId": "com.flexplay.cyberpunk.test", "appName": "Flex TEST", "webDir": "www",
+            "server": { "hostname": "app.flexplay", "androidScheme": "https" } }
+          JSON
+          npm install @capacitor/core@^7 @capacitor/android@^7
+          npm install -D @capacitor/cli@^7
+          npx cap add android
+          sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlexTEST-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
