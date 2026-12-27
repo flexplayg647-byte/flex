@@ -8347,6 +8347,12 @@ async def _ecran_connexion_interne():
                     pass
             else:
                 message = _MSG_ERREURS.get(err, err) if err else "Connecte-toi pour garder ta progression sur tous tes téléphones"
+                if not err:
+                    try:                  # site et ancienne appli seulement : la nouvelle appli n'a pas besoin de cet avertissement
+                        if not getattr(_pfs.window, "flexGoogle", None) and _cloud_local()[1] > 0:
+                            message = "IMPORTANT : connecte-toi avant la prochaine mise à jour, sinon tu perdras ta progression"
+                    except Exception:
+                        pass
                 boutons = [("Se connecter avec Google", "google", ROSE), ("Jouer sans compte", "guest", CYAN)]
         elif etat == "connexion":
             message, boutons = "Connexion en cours...", [("Annuler", "annuler", CYAN)]
