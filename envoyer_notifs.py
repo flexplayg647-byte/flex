@@ -3,6 +3,7 @@
 MODE (variable d'environnement) :
   auto        : envoie les messages prévus (mission Santa + rappels humoristiques) quand c'est l'heure
   manuel      : envoie TITRE / TEXTE tout de suite à tous les joueurs inscrits
+  test        : envoie TITRE / TEXTE seulement aux téléphones qui utilisent la nouvelle application
   simulation  : ne rien envoyer, affiche seulement ce qui serait envoyé et combien de joueurs sont inscrits
 """
 import json
@@ -64,6 +65,16 @@ def planifier(maintenant):
     return a_envoyer
 
 
+def est_appli(d):
+    return (d.to_dict() or {}).get("l") == "fr-app"
+
+
+def sans_doublons(docs):
+    """Un joueur connecté qui a la nouvelle application ne reçoit pas en plus la notification du site."""
+    avec_appli = {(d.to_dict() or {}).get("uid") for d in docs if est_appli(d)} - {None, ""}
+    return [d for d in docs if est_appli(d) or (d.to_dict() or {}).get("uid") not in avec_appli]
+
+
 def main():
     import firebase_admin
     from firebase_admin import credentials, firestore, messaging
@@ -91,19 +102,21 @@ def main():
                 d.reference.delete()
             continue
         inscrits.append(d)
-    print(f"{len(inscrits)} téléphone(s) inscrit(s)")
+    print(f"{len(inscrits)} téléphone(s) inscrit(s), dont {sum(map(est_appli, inscrits))} avec la nouvelle application")
 
     def a_joue_aujourdhui(d):
         maj = (d.to_dict() or {}).get("maj")
         return maj is not None and maj.astimezone(PARIS).date() == maintenant.date()
 
     # --- quoi envoyer ?
-    if mode == "manuel":
+    if mode in ("manuel", "test"):
         titre = os.environ.get("TITRE", "").strip() or "Flex Cyberpunk"
         texte = os.environ.get("TEXTE", "").strip()
+        if not texte and mode == "test":
+            texte = "Test de notification"
         if not texte:
             sys.exit("❌ Mode manuel : remplis le champ « texte ».")
-        taches = [("manuel-" + maintenant.strftime("%Y%m%d%H%M%S"), titre, texte, False)]
+        taches = [(mode + "-" + maintenant.strftime("%Y%m%d%H%M%S"), titre, texte, False)]
     else:
         taches = planifier(maintenant)
         if not taches:
@@ -115,28 +128,44 @@ def main():
         if mode == "auto" and ref_log.get().exists:
             print(f"« {cle} » déjà envoyé, on passe.")
             continue
-        cibles = [d for d in inscrits if not (sans_joueurs_du_jour and a_joue_aujourdhui(d))]
+        cibles = [d for d in sans_doublons(inscrits) if not (sans_joueurs_du_jour and a_joue_aujourdhui(d))]
+        if mode == "test":
+            cibles = [d for d in inscrits if est_appli(d)]
         print(f"« {cle} » : {titre} | {texte} → {len(cibles)} destinataire(s)")
         if mode == "simulation":
             continue
         ok = ko = 0
         morts = []
-        tokens = [d.id for d in cibles]
-        for i in range(0, len(tokens), 500):
-            lot = tokens[i:i + 500]
-            msg = messaging.MulticastMessage(
-                tokens=lot,
-                data={"titre": titre, "texte": texte, "tag": cle, "url": "./?source=notif"},
-                webpush=messaging.WebpushConfig(headers={"Urgency": "high", "TTL": "86400"}),
-            )
-            rep = messaging.send_each_for_multicast(msg)
-            for t, r in zip(lot, rep.responses):
-                if r.success:
-                    ok += 1
+        donnees = {"titre": titre, "texte": texte, "tag": cle, "url": "./?source=notif"}
+        # site : message « données » affiché par sw.js ; application : vraie notification Android
+        for appli in (False, True):
+            tokens = [d.id for d in cibles if est_appli(d) == appli]
+            for i in range(0, len(tokens), 500):
+                lot = tokens[i:i + 500]
+                if appli:
+                    msg = messaging.MulticastMessage(
+                        tokens=lot,
+                        data=donnees,
+                        notification=messaging.Notification(title=titre, body=texte),
+                        android=messaging.AndroidConfig(
+                            priority="high", ttl=timedelta(days=1),
+                            notification=messaging.AndroidNotification(tag=cle)),
+                    )
                 else:
-                    ko += 1
-                    if isinstance(r.exception, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
-                        morts.append(t)
+                    msg = messaging.MulticastMessage(
+                        tokens=lot,
+                        data=donnees,
+                        webpush=messaging.WebpushConfig(headers={"Urgency": "high", "TTL": "86400"}),
+                    )
+                rep = messaging.send_each_for_multicast(msg)
+                for t, r in zip(lot, rep.responses):
+                    if r.success:
+                        ok += 1
+                    else:
+                        ko += 1
+                        print("   échec :", r.exception)
+                        if isinstance(r.exception, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
+                            morts.append(t)
         for t in morts:
             db.collection("notif_tokens").document(t).delete()
         print(f"   ✅ {ok} envoyé(s) · ❌ {ko} échec(s) · 🧹 {len(morts)} adresse(s) supprimée(s)")
