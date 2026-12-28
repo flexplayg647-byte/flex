@@ -6,15 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "simulation = ne rien envoyer, juste compter | manuel = envoyer le titre/texte ci-dessous à TOUS | auto = comme le programme automatique"
+        description: "simulation = ne rien envoyer | test = nouvelle application seulement | manuel = envoyer à TOUS | auto = programme automatique"
         type: choice
-        options: [simulation, manuel, auto]
+        options: [simulation, test, manuel, auto]
         default: simulation
       titre:
-        description: "Titre (mode manuel)"
+        description: "Titre (test et manuel)"
         required: false
       texte:
-        description: "Texte (mode manuel)"
+        description: "Texte (test et manuel)"
         required: false
 permissions:
   contents: read
