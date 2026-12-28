@@ -1,0 +1,190 @@
+name: Flex Android (Play Store)
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verifier ta cle de signature (avant tout le reste)
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "$KS_B64" | tr -d ' \n\r' | base64 -d > "$RUNNER_TEMP/upload.keystore"
+          SHA=$(keytool -list -v -keystore "$RUNNER_TEMP/upload.keystore" -storepass "$KS_PASS" -alias "$KS_ALIAS" | grep -m1 'SHA1:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "Empreinte de la cle : $SHA"
+          grep -q "$SHA" google-services.json || { echo "Cette cle n'est pas connue de Firebase"; exit 1; }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Preparer le jeu (main.py + images + sons uniquement)
+        run: |
+          mkdir game
+          cp main.py game/
+          cp $(ls *.png | grep -v '^pwa-') game/
+          cp *.wav *.ogg game/
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pngquant
+      # Allege les copies publiees (les fichiers du depot restent intacts)
+      - name: Compresser musiques et images
+        run: |
+          rm -f game/noel_*.ogg game/noel_*.wav   # saison de Noel terminee : musiques non publiees
+          du -sh game
+          # musiques (gros .ogg) : mono, qualite legerement reduite ; on ne garde que si c'est plus petit
+          for f in game/*.ogg; do
+            [ $(stat -c%s "$f") -gt 150000 ] || continue
+            ffmpeg -loglevel error -y -i "$f" -vn -ac 1 -ar 32000 -c:a libvorbis -q:a 1 tmp.ogg
+            if [ $(stat -c%s tmp.ogg) -lt $(stat -c%s "$f") ]; then mv tmp.ogg "$f"; else rm tmp.ogg; fi
+          done
+          # grosses images : 256 couleurs, memes dimensions et transparence
+          for f in game/*.png; do
+            [ $(stat -c%s "$f") -gt 100000 ] || continue
+            pngquant --quality=65-95 --skip-if-larger --strip --force --output "$f" "$f" || true
+          done
+          du -sh game
+      - run: pip install pygbag
+      - name: Adapter la copie du jeu pour l'application (le depot ne change pas)
+        run: |
+          # hors ligne et sans compte : on entre directement dans le jeu, sans ecran de connexion
+          python - <<'PY'
+          p = "game/main.py"
+          s = open(p, encoding="utf-8", newline="").read()
+          a = "                message = _MSG_ERREURS.get(err, err) if err else"
+          assert s.count(a) == 1
+          b = ("                try:\n"
+               "                    if not _pfs.window.navigator.onLine:\n"
+               "                        _CLOUD['mode'] = 'guest'\n"
+               "                        return\n"
+               "                except Exception:\n"
+               "                    pass\n")
+          s = s.replace(a, b + a)
+          compile(s, p, "exec")
+          open(p, "w", encoding="utf-8", newline="").write(s)
+          PY
+          sed -i 's#https://www.gstatic.com/firebasejs/#https://app.flexplay/gstatic/firebasejs/#g' game/main.py
+          sed -i 's#A\.auth\.signInWithPopup(p)#(window.flexGoogle?window.flexGoogle(A.auth):A.auth.signInWithPopup(p))#' game/main.py
+          sed -i 's#A\.auth\.signOut();#A.auth.signOut();if(window.flexGoogleOut){window.flexGoogleOut();}#' game/main.py
+          grep -q 'window.flexGoogle(A.auth)' game/main.py
+          grep -q 'window.flexGoogleOut()' game/main.py
+          grep -q 'app.flexplay/gstatic' game/main.py
+      - run: python -m pygbag --ume_block 0 --build game
+      - name: Preparer les fichiers de l'application
+        run: |
+          cp -r game/build/web www
+          cp manifest.webmanifest controls.js notifs.js pwa-icon-192.png www/
+          cp notifs_app.js www/notifs.js
+          python pwa_inject.py www
+          V=$(grep -oE 'V *= *"[0-9]+\.[0-9]+\.[0-9]+"' game/main.py | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          mkdir -p www/gstatic/firebasejs/$V
+          for n in app auth firestore database; do
+            curl -fsSL https://www.gstatic.com/firebasejs/$V/firebase-$n-compat.js -o www/gstatic/firebasejs/$V/firebase-$n-compat.js
+          done
+      - name: Mettre le moteur Python dans l'application et verifier sans Internet
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python app_prep.py www
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-essai
+          path: essai_*.png
+          if-no-files-found: ignore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Creer l'application Android (Capacitor)
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEYPASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir app && mv www app/www && cd app
+          cat > package.json <<'JSON'
+          { "name": "flex-app", "version": "1.0.0", "private": true }
+          JSON
+          cat > capacitor.config.json <<'JSON'
+          { "appId": "com.flexplay.cyberpunk", "appName": "Flex Cyberpunk", "webDir": "www",
+            "server": { "hostname": "app.flexplay", "androidScheme": "https" },
+            "plugins": { "FirebaseAuthentication": { "skipNativeAuth": true, "providers": ["google.com"] },
+                         "PushNotifications": { "presentationOptions": ["badge", "sound", "alert"] } } }
+          JSON
+          npm install @capacitor/core@^7 @capacitor/android@^7 @capacitor-firebase/authentication@^7 firebase @capacitor/push-notifications@^7
+          npm install -D @capacitor/cli@^7
+          npx cap add android
+          cp ../google-services.json android/app/google-services.json
+          sed -i 's/ext {/ext {\n    rgcfaIncludeGoogle = true/' android/variables.gradle
+          grep -q rgcfaIncludeGoogle android/variables.gradle
+          sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          # plein ecran : cache la barre d'etat et les boutons Android
+          cat > android/app/src/main/java/com/flexplay/cyberpunk/MainActivity.java <<'JAVA'
+          package com.flexplay.cyberpunk;
+
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (!hasFocus) return;
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat c =
+                      WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  c.hide(WindowInsetsCompat.Type.systemBars());
+              }
+          }
+          JAVA
+          # icone du vrai jeu (images du depot)
+          pip install pillow
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          res = Path("android/app/src/main/res")
+          carre = Image.open("../pwa-icon-512.png").convert("RGBA")
+          large = Image.open("../pwa-icon-maskable-512.png").convert("RGBA")
+          for nom, k in (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)):
+              d = res / ("mipmap-" + nom)
+              petit = carre.resize((int(48 * k),) * 2, Image.LANCZOS)
+              petit.save(d / "ic_launcher.png")
+              petit.save(d / "ic_launcher_round.png")
+              t, i = int(108 * k), int(86 * k)
+              fond = Image.new("RGBA", (t, t), (0, 0, 0, 0))
+              fond.paste(large.resize((i, i), Image.LANCZOS), ((t - i) // 2,) * 2)
+              fond.save(d / "ic_launcher_foreground.png")
+          PY
+          sed -i 's/#FFFFFF/#05060F/I' android/app/src/main/res/values/ic_launcher_background.xml
+          # Android 16, numero de version, signature avec ta cle
+          sed -i -E 's/(compileSdkVersion|targetSdkVersion) = [0-9]+/\1 = 36/' android/variables.gradle
+          grep -q 'targetSdkVersion = 36' android/variables.gradle
+          echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
+          sed -i "s/versionCode 1$/versionCode $((GITHUB_RUN_NUMBER + 2))/; s/versionName \"1.0\"/versionName \"1.2.0\"/" android/app/build.gradle
+          grep -q 'versionName "1.2.0"' android/app/build.gradle
+          cat >> android/app/build.gradle <<'GRADLE'
+          android {
+              signingConfigs { release {
+                  storeFile file(System.getenv("RUNNER_TEMP") + "/upload.keystore")
+                  storePassword System.getenv("KS_PASS")
+                  keyAlias System.getenv("KS_ALIAS")
+                  keyPassword System.getenv("KS_KEYPASS")
+              } }
+              buildTypes { release { signingConfig signingConfigs.release } }
+          }
+          GRADLE
+          cd android && chmod +x gradlew && ./gradlew bundleRelease assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayStore-aab
+          path: app/android/app/build/outputs/bundle/release/app-release.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APKPure-apk
+          path: app/android/app/build/outputs/apk/release/app-release.apk
