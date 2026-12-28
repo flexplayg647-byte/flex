@@ -47,6 +47,7 @@ jobs:
         run: |
           cp -r game/build/web www
           cp manifest.webmanifest controls.js notifs.js pwa-icon-192.png www/
+          cp notifs_app.js www/notifs.js
           python pwa_inject.py www
           V=$(grep -oE 'V *= *"[0-9]+\.[0-9]+\.[0-9]+"' game/main.py | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
           mkdir -p www/gstatic/firebasejs/$V
@@ -80,9 +81,10 @@ jobs:
           cat > capacitor.config.json <<'JSON'
           { "appId": "com.flexplay.cyberpunk.test", "appName": "Flex TEST", "webDir": "www",
             "server": { "hostname": "app.flexplay", "androidScheme": "https" },
-            "plugins": { "FirebaseAuthentication": { "skipNativeAuth": true, "providers": ["google.com"] } } }
+            "plugins": { "FirebaseAuthentication": { "skipNativeAuth": true, "providers": ["google.com"] },
+                         "PushNotifications": { "presentationOptions": ["badge", "sound", "alert"] } } }
           JSON
-          npm install @capacitor/core@^7 @capacitor/android@^7 @capacitor-firebase/authentication@^7 firebase
+          npm install @capacitor/core@^7 @capacitor/android@^7 @capacitor-firebase/authentication@^7 firebase @capacitor/push-notifications@^7
           npm install -D @capacitor/cli@^7
           npx cap add android
           cp ../google-services.json android/app/google-services.json
