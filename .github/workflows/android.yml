@@ -143,6 +143,25 @@ jobs:
           }
           GRADLE
           sed -i 's#</style>#<item name="android:windowFullscreen">true</item></style>#g' android/app/src/main/res/values/styles.xml
+          # icone du vrai jeu (images du depot)
+          pip install pillow
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          res = Path("android/app/src/main/res")
+          carre = Image.open("../pwa-icon-512.png").convert("RGBA")
+          large = Image.open("../pwa-icon-maskable-512.png").convert("RGBA")
+          for nom, k in (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)):
+              d = res / ("mipmap-" + nom)
+              petit = carre.resize((int(48 * k),) * 2, Image.LANCZOS)
+              petit.save(d / "ic_launcher.png")
+              petit.save(d / "ic_launcher_round.png")
+              t, i = int(108 * k), int(86 * k)
+              fond = Image.new("RGBA", (t, t), (0, 0, 0, 0))
+              fond.paste(large.resize((i, i), Image.LANCZOS), ((t - i) // 2,) * 2)
+              fond.save(d / "ic_launcher_foreground.png")
+          PY
+          sed -i 's/#FFFFFF/#05060F/I' android/app/src/main/res/values/ic_launcher_background.xml
           cd android && chmod +x gradlew && ./gradlew assembleDebug
           APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
           $APKSIGNER verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
