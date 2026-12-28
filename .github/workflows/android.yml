@@ -36,6 +36,22 @@ jobs:
       - run: pip install pygbag
       - name: Adapter la copie du jeu pour l'application (le depot ne change pas)
         run: |
+          # hors ligne et sans compte : on entre directement dans le jeu, sans ecran de connexion
+          python - <<'PY'
+          p = "game/main.py"
+          s = open(p, encoding="utf-8", newline="").read()
+          a = "                message = _MSG_ERREURS.get(err, err) if err else"
+          assert s.count(a) == 1
+          b = ("                try:\n"
+               "                    if not _pfs.window.navigator.onLine:\n"
+               "                        _CLOUD['mode'] = 'guest'\n"
+               "                        return\n"
+               "                except Exception:\n"
+               "                    pass\n")
+          s = s.replace(a, b + a)
+          compile(s, p, "exec")
+          open(p, "w", encoding="utf-8", newline="").write(s)
+          PY
           sed -i 's#https://www.gstatic.com/firebasejs/#https://app.flexplay/gstatic/firebasejs/#g' game/main.py
           sed -i 's#A\.auth\.signInWithPopup(p)#(window.flexGoogle?window.flexGoogle(A.auth):A.auth.signInWithPopup(p))#' game/main.py
           sed -i 's#A\.auth\.signOut();#A.auth.signOut();if(window.flexGoogleOut){window.flexGoogleOut();}#' game/main.py
