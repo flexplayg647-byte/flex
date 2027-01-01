@@ -9564,6 +9564,11 @@ COMMANDES|CONTROLS|CONTROLES|BOTAMBWISI
 AUDIO|AUDIO|AUDIO|MONGONGO
 NOTIFICATIONS|NOTIFICATIONS|NOTIFICACIONES|BAYEBISI
 LANGUES|LANGUAGES|IDIOMAS|BAMINOKO
+Ennemi ! Appuie sur TIR|Enemy! Press FIRE|¡Enemigo! Pulsa FUEGO|Monguna! Fina TIR
+Reste ici jusqu'à 100 %|Stay here until 100%|Quédate aquí hasta el 100 %|Tikala awa kino 100 %
+Bravo ! Suis les flèches jusqu'à la sortie|Great! Follow the arrows to the exit|¡Bravo! Sigue las flechas hasta la salida|Malamu! Landa baflèches kino na esika ya kobima
+Glisse le joystick pour avancer|Drag the joystick to move|Arrastra el joystick para avanzar|Benda joystick mpo na kotambola
+Suis les flèches jusqu'au CORE|Follow the arrows to the CORE|Sigue las flechas hasta el CORE|Landa baflèches kino na CORE
 Langue|Language|Idioma|Monoko
 Vue de jeu|Camera view|Vista|Komona
 Du dessus|Top-down|Desde arriba|Na likolo
@@ -9869,6 +9874,219 @@ def construire_tuile_ville():
     return s.convert()
 
 
+# ==================== AMBIANCE EXTÉRIEURE DES MISSIONS ====================
+# Missions 1, 3, 5… : ville piratée sous la pluie.  Missions 2, 4, 6… : soleil orange.
+# Les images de la ville sont fabriquées une seule fois : aucun calcul en plus pendant le jeu.
+_AMB = {}
+
+
+def _amb_soleil():
+    return niveau_actuel % 2 == 1          # niveau_actuel commence à 0 (mission 1)
+
+
+def construire_tuile_amb(soleil, graine):
+    T, L = TUILE_VILLE, LARGEUR_ROUTE
+    d = pygame.draw
+    alea = random.Random(graine)
+    s = pygame.Surface((T, T))
+    s.fill((70, 28, 10) if soleil else (6, 8, 22))
+    route = (38, 16, 8) if soleil else (10, 14, 34)
+    d.rect(s, route, (0, 0, T, L))
+    d.rect(s, route, (0, 0, L, T))
+    marque = (255, 190, 80) if soleil else (0, 190, 230)
+    for k in range(0, T, 30):
+        d.line(s, marque, (k, L // 2), (k + 15, L // 2), 3)
+        d.line(s, marque, (L // 2, k), (L // 2, k + 15), 3)
+    if soleil:
+        neons = [(255, 140, 30), (255, 196, 60), (255, 92, 24)]
+        toits = [(122, 54, 22), (150, 72, 26), (102, 42, 20)]
+        vitres = [(255, 226, 140), (255, 170, 60)]
+    else:
+        neons = [(0, 229, 255), (255, 43, 181), (182, 255, 58)]
+        toits = [(16, 24, 56), (30, 16, 52), (10, 34, 54)]
+        vitres = [(0, 229, 255), (255, 43, 181), (255, 210, 63)]
+    cote = (T - L - 16) // 2
+    ordre = [0, 1, 2, 3]
+    alea.shuffle(ordre)
+    for n, genre in enumerate(ordre):
+        x = L + (n % 2) * (cote + 16) + 10
+        y = L + (n // 2) * (cote + 16) + 10
+        w = cote - 26
+        neon = neons[(n + graine) % 3]
+        if soleil:          # longue ombre portée
+            d.polygon(s, (36, 12, 4), [(x + w, y), (x + w + 24, y + 24), (x + w + 24, y + w + 24),
+                                       (x + 24, y + w + 24), (x, y + w), (x + w, y + w)])
+        d.rect(s, toits[n % 3], (x, y, w, w))
+        d.rect(s, neon, (x, y, w, w), 4)
+        cx, cy = x + w // 2, y + w // 2
+        if genre == 0:      # façade aux fenêtres allumées
+            for fx in range(x + 16, x + w - 18, 24):
+                for fy in range(y + 16, y + w - 18, 28):
+                    if alea.random() < 0.65:
+                        d.rect(s, alea.choice(vitres), (fx, fy, 11, 16))
+        elif genre == 1:    # panneau publicitaire géant
+            d.rect(s, (8, 6, 16), (x + 14, cy - 38, w - 28, 76))
+            d.rect(s, neon, (x + 14, cy - 38, w - 28, 76), 4)
+            gros = pygame.font.SysFont(None, 40)
+            titre = "SOLAR" if soleil else ("PIRATÉ" if graine % 2 else "FLEXNET")
+            t = rendu_texte(gros, titre, True, neon)
+            s.blit(t, (cx - t.get_width() // 2, cy - 24))
+            t = rendu_texte(police_petite, "NOVA CORP", True, (255, 255, 255))
+            s.blit(t, (cx - t.get_width() // 2, cy + 10))
+            for k in range(5):
+                d.rect(s, neons[k % 3], (x + 18 + k * 28, y + 14, 18, 12))
+        elif genre == 2:    # hologramme géant
+            clair = (255, 236, 190) if soleil else (150, 248, 255)
+            for r in (66, 50):
+                d.circle(s, neon, (cx, cy), r, 3)
+            for lw in (64, 34, 8):
+                d.ellipse(s, clair, (cx - lw // 2, cy - 36, lw, 72), 2)
+            for k in (-18, 0, 18):
+                d.line(s, clair, (cx - 32, cy + k), (cx + 32, cy + k), 2)
+            d.line(s, neon, (cx - 78, cy + 22), (cx + 78, cy - 22), 4)
+        else:               # héliport lumineux
+            d.circle(s, neon, (cx, cy), w // 3, 5)
+            d.line(s, neon, (cx - 20, cy - 26), (cx - 20, cy + 26), 7)
+            d.line(s, neon, (cx + 20, cy - 26), (cx + 20, cy + 26), 7)
+            d.line(s, neon, (cx - 20, cy), (cx + 20, cy), 7)
+            for px, py in ((x + 14, y + 14), (x + w - 14, y + 14), (x + 14, y + w - 14), (x + w - 14, y + w - 14)):
+                d.circle(s, vitres[0], (px, py), 6)
+    return s.convert()
+
+
+def _amb_objet(genre, variante):
+    """Petits décors intérieurs, fabriqués une seule fois puis simplement recopiés (très rapide)."""
+    cle = (_amb_soleil(), genre, variante)
+    s = _AMB.get(cle)
+    if s is None:
+        soleil, d = cle[0], pygame.draw
+        neons = [(255, 140, 30), (255, 196, 60), (255, 92, 24)] if soleil else [(0, 229, 255), (255, 43, 181), (182, 255, 58)]
+        col, t = neons[variante % 3], TAILLE_CASE
+        s = pygame.Surface((t - 16, t - 16))
+        s.fill((0, 0, 0))
+        c = (t - 16) // 2
+        w = t - 16
+        if genre == "panneau":
+            nom = (("SOLAR", "HELIOS", "SUNSET") if soleil else ("FLEXNET", "NOVA", "PIRATÉ"))[variante % 3]
+            d.rect(s, (10, 8, 22), (2, c - 20, w - 4, 40))
+            d.rect(s, col, (2, c - 20, w - 4, 40), 3)
+            txt = rendu_texte(police_petite, nom, True, col)
+            s.blit(txt, (c - txt.get_width() // 2, c - txt.get_height() // 2))
+        elif genre == "fenetres":
+            for i in range(3):
+                for j in range(3):
+                    if (i * 2 + j + variante) % 4:
+                        d.rect(s, neons[(i + j + variante) % 3], (c - 30 + i * 24, c - 32 + j * 24, 12, 16))
+        else:  # hologramme au sol
+            d.circle(s, col, (c, c), 34, 3)
+            d.circle(s, col, (c, c), 24, 1)
+            for lw in (36, 16):
+                d.ellipse(s, (255, 236, 190) if soleil else (170, 248, 255), (c - lw // 2, c - 18, lw, 36), 2)
+            d.line(s, col, (c - 40, c + 12), (c + 40, c - 12), 3)
+        s = s.convert()
+        s.set_colorkey((0, 0, 0))
+        _AMB[cle] = s
+    return s
+
+
+def amb_interieur(ox, oy, li0, li1, ci0, ci1):
+    t = TAILLE_CASE
+    for li in range(li0, li1):
+        for ci in range(ci0, ci1):
+            case, h = CARTE[li][ci], (li * 37 + ci * 91 + li * ci * 7) % 23
+            if case == 1 and h < 7:
+                genre = "panneau" if h < 3 else "fenetres"
+            elif case == 0 and h == 9:
+                genre = "holo"
+            else:
+                continue
+            ecran.blit(_amb_objet(genre, (li + ci * 2 + h) % 3), (ci * t + ox + 8, li * t + oy + 8))
+
+
+def amb_tuiles():
+    cle = _amb_soleil()
+    if cle not in _AMB:
+        _AMB[cle] = (construire_tuile_amb(cle, 4), construire_tuile_amb(cle, 9))
+    return _AMB[cle]
+
+
+def amb_pluie(t_ms):
+    """Pluie dessinée sur la ville seulement (le labyrinthe est peint par-dessus)."""
+    for i in range(45):
+        x = (i * 197 - t_ms // 9) % (LARGEUR + 40)
+        y = (i * 113 + t_ms * (50 + i % 20) // 100) % (HAUTEUR + 40) - 20
+        DRAW.line(ecran, (120, 165, 215), (x, y), (x - 5, y + 20), 2)
+
+
+# ==================== GUIDE DES NOUVEAUX JOUEURS (mission 1 seulement) ====================
+_TUTO = {"cle": None, "chemin": []}
+
+
+def _tuto_chemin(depart, but):
+    """Plus court chemin (en cases) du joueur jusqu'à la case voulue (2 = CORE, 3 = sortie)."""
+    if _TUTO["cle"] == (depart, but, id(CARTE)):
+        return _TUTO["chemin"]
+    vus, file, fin = {depart: None}, [depart], None
+    for case in file:                          # la liste grandit pendant le parcours
+        x, y = case
+        if CARTE[y][x] == but:
+            fin = case
+            break
+        for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if n not in vus and 0 <= n[1] < len(CARTE) and 0 <= n[0] < len(CARTE[0]) and CARTE[n[1]][n[0]] != 1:
+                vus[n] = case
+                file.append(n)
+    chemin = []
+    while fin is not None and fin != depart:
+        chemin.append(fin)
+        fin = vus[fin]
+    chemin.reverse()
+    _TUTO["cle"], _TUTO["chemin"] = (depart, but, id(CARTE)), chemin
+    return chemin
+
+
+def dessiner_tuto(ox, oy, t_ms):
+    T = TAILLE_CASE
+    case = (int(joueur_x // T), int(joueur_y // T))
+    danger = any(math.hypot(e[0] - joueur_x, e[1] - joueur_y) < T * 4.5 for e in liste_ennemis)
+    sur_core = CARTE[case[1]][case[0]] == 2 and not hack_reussi
+    depart = niveau_data["depart"]
+    debut = math.hypot(joueur_x - (depart[1] + 0.5) * T, joueur_y - (depart[0] + 0.5) * T) < T * 0.8
+    battement = int(5 + 5 * math.sin(t_ms / 140.0))
+    if danger:
+        texte, col = "Ennemi ! Appuie sur TIR", (255, 60, 100)
+        DRAW.circle(ecran, col, (BTN_TIR_X, BTN_TIR_Y), BTN_TIR_RAYON + 8 + battement, 5)
+    elif sur_core:
+        texte, col = "Reste ici jusqu'à 100 %", (200, 110, 255)
+    elif hack_reussi:
+        texte, col = "Bravo ! Suis les flèches jusqu'à la sortie", (80, 255, 150)
+    elif debut:
+        texte, col = "Glisse le joystick pour avancer", (0, 229, 255)
+        DRAW.circle(ecran, col, (JOY_CENTRE_X, JOY_CENTRE_Y), 100 + battement, 5)
+    else:
+        texte, col = "Suis les flèches jusqu'au CORE", (0, 229, 255)
+    if not sur_core and not _v3_actif():       # flèches qui montrent la route (vue de dessus)
+        avant = case
+        for i, (x, y) in enumerate(_tuto_chemin(case, 3 if hack_reussi else 2)[:6]):
+            dx, dy = x - avant[0], y - avant[1]
+            avant = (x, y)
+            fort = (t_ms // 140) % 6 == i          # la flèche allumée avance vers l'objectif
+            n = 22 if fort else 17
+            cx, cy = (x + 0.5) * T + ox, (y + 0.5) * T + oy
+            for k in (-13, 9):                     # double chevron >>
+                bx, by = cx + dx * k, cy + dy * k
+                pointe = (int(bx + dx * n * 0.6), int(by + dy * n * 0.6))
+                for c in (1, -1):
+                    aile = (int(bx - dx * n * 0.4 - dy * n * c), int(by - dy * n * 0.4 + dx * n * c))
+                    DRAW.line(ecran, (4, 8, 20), aile, pointe, 13 if fort else 11)
+                    DRAW.line(ecran, BLANC_NEON if fort else col, aile, pointe, 7 if fort else 5)
+    t = rendu_texte(police_bouton, texte, True, BLANC_NEON)
+    boite = t.get_rect(center=(LARGEUR // 2, HAUTEUR - 105)).inflate(36, 22)
+    DRAW.rect(ecran, (8, 10, 24), boite, border_radius=14)
+    DRAW.rect(ecran, col, boite, width=3, border_radius=14)
+    ecran.blit(t, t.get_rect(center=boite.center))
+
+
 def dessiner_fond_ville(ox, oy, t_ms, rect_cache=None):
     global _tuile_ville
     if _tuile_ville is None:
@@ -9877,7 +10095,7 @@ def dessiner_fond_ville(ox, oy, t_ms, rect_cache=None):
     c = LARGEUR_ROUTE // 2
     brut_x, brut_y = int(ox * 0.45), int(oy * 0.45)      # la ville bouge moins vite que le labyrinthe : effet de profondeur
     depart_x, depart_y = brut_x % T - T, brut_y % T - T
-    tuile = obtenir_tuile_ville_floue() if PARAMS["dof"] else _tuile_ville
+    tuiles = amb_tuiles()                                 # ambiance de la mission
     avec_trafic = QUALITE["niveau"] >= 1 and bool(PARAMS["ville_anim"])
     couleurs_trafic = (ROSE_SYNTH, BLEU_CYBER, JAUNE_CYBER)
     x = depart_x
@@ -9888,7 +10106,7 @@ def dessiner_fond_ville(ox, oy, t_ms, rect_cache=None):
                     and x + T <= rect_cache[0] + rect_cache[2] and y + T <= rect_cache[1] + rect_cache[3]:
                 y += T          # tuile entièrement sous le labyrinthe : inutile de la dessiner
                 continue
-            ecran.blit(tuile, (x, y))
+            ecran.blit(tuiles[((x - brut_x) // T + (y - brut_y) // T) % 2], (x, y))
             if avec_trafic:
                 wi, wj = (x - brut_x) // T, (y - brut_y) // T
                 h = ((wi * 73856093) ^ (wj * 19349663)) & 0xFFFF
@@ -9910,6 +10128,8 @@ def dessiner_fond_ville(ox, oy, t_ms, rect_cache=None):
                     DRAW.line(ecran, eclaircir(col, 1.0), (ligne_x, tete - sens * 30), (ligne_x, tete), 2)
             y += T
         x += T
+    if not _amb_soleil():
+        amb_pluie(t_ms)
 
 
 def _anneau(x, y, w, h, ep, couleur):
@@ -10340,7 +10560,14 @@ def position_spawn_potion(carte):
 CHEMIN_PROGRESSION = chemin_donnees("progression_flex.json")
 
 
+def _test_tuto():
+    """Mode test : un fichier test_tuto.txt à côté de main.py fait repartir à la mission 1, sans toucher à la sauvegarde."""
+    return not IS_WEB and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_tuto.txt"))
+
+
 def charger_progression():
+    if _test_tuto():
+        return 0
     d, statut = lire_json_signe(CHEMIN_PROGRESSION)
     if statut == "altere":
         signaler_sauvegarde_alteree()
@@ -10355,6 +10582,8 @@ def charger_progression():
 
 
 def sauvegarder_progression(niveau):
+    if _test_tuto():
+        return                      # mode test : on n'écrase pas la vraie progression
     try:
         ecrire_json_signe(CHEMIN_PROGRESSION, {"niveau": niveau})
     except Exception as e:
@@ -16888,6 +17117,7 @@ async def main():
                                 lueurs.append((rx + demi, ry + demi, 100, col_sortie, 0.35 + 0.35 * p_sortie))
 
                 if not DEVIL["actif"]:
+                    amb_interieur(ox, oy, ligne_min, ligne_max, colonne_min, colonne_max)
                     dessiner_cadre_carte(ox, oy, 1)
                 if ombres_actives:
                     if not partie_perdue:
@@ -17039,6 +17269,9 @@ async def main():
             if not DEVIL["actif"]:                                   # Devil : pas de drones
                 ecran.blit(info_drones, (40, 80))
             dessiner_hud_boutique()
+            if (niveau_actuel == 0 and niveau_max_atteint == 0 and not DEVIL["actif"] and not MP["actif"]
+                    and not (en_pause or partie_gagnee or partie_perdue)):
+                dessiner_tuto(ox, oy, t_ms)
 
             if not DEVIL["actif"]:                                   # Devil : pas de chrono
                 secondes_restantes = max(0, temps_restant_frames // 60)
