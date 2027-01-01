@@ -168,8 +168,8 @@ jobs:
           sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 24/' android/variables.gradle
           grep -q 'minSdkVersion = 24' android/variables.gradle
           echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
-          sed -i "s/versionCode 1$/versionCode $((GITHUB_RUN_NUMBER + 2))/; s/versionName \"1.0\"/versionName \"1.2.0\"/" android/app/build.gradle
-          grep -q 'versionName "1.2.0"' android/app/build.gradle
+          sed -i "s/versionCode 1$/versionCode $((GITHUB_RUN_NUMBER + 2))/; s/versionName \"1.0\"/versionName \"1.3.0\"/" android/app/build.gradle
+          grep -q 'versionName "1.3.0"' android/app/build.gradle
           cat >> android/app/build.gradle <<'GRADLE'
           android {
               signingConfigs { release {
